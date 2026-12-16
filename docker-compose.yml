@@ -1,0 +1,20 @@
+services:
+  pielliptical:
+    build: .
+    image: pielliptical:latest
+    container_name: pielliptical
+    restart: unless-stopped
+    init: true
+    user: "${PUID:-99}:${PGID:-100}"   # Unraid's nobody:users
+    ports:
+      - "${PORT:-8080}:8080"
+    environment:
+      TZ: ${TZ:-America/Vancouver}      # yt-dlp updates at 02:00 in this zone
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      PLAYLIST_ID: ${PLAYLIST_ID:-}
+      AUTH_PASSWORD: ${AUTH_PASSWORD:-}
+    volumes:
+      - ${VIDEOS_PATH:-/mnt/user/media/yt-dlp/elliptical-workout}:/videos
+      # Database and cookies. Use a local disk, not a network share: SQLite needs real file locks.
+      - ${DATA_PATH:-/mnt/user/appdata/pielliptical}:/data

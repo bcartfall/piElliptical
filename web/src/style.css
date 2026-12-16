@@ -1,0 +1,14 @@
+@import "tailwindcss";
+
+@theme {
+  --color-ink: #0d1014;
+  --color-panel: #171c23;
+  --color-line: #2a323d;
+  --color-muted: #93a0b0;
+  --color-accent: #c6f432;
+}
+
+body { @apply bg-ink text-slate-100 antialiased; }
+@utility btn { @apply rounded-md border border-line bg-panel px-3 py-1.5 text-sm font-medium hover:border-muted focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-40 cursor-pointer; }
+.btn-primary { @apply btn border-accent bg-accent text-ink hover:border-accent; }
+.field { @apply w-full rounded-md border border-line bg-ink px-3 py-2 text-sm focus:border-accent focus:outline-none; }

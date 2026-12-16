@@ -1,0 +1,32 @@
+Create an Android TV client for Android TV OS 11 and node server for downloading YouTube videos with yt-dlp. Similar to SmartTube. Named "piElliptical". Create an AGENTS.md so project can be updated in the future.
+
+# Server
+- Use nodejs with native feature where possible, using SQLite for the database.
+- A server with a web interface to download from a private YouTube playlist 
+  - add/remove videos to playlist
+  - drag and drop to change order
+- Play videos
+  - Stream videos with support for seeking
+- Use yt-dlp to download files, keep yt-dlp up to date (run update at 2am)
+  - Keep track of download progress
+  - Keep video list on server synchronized with playlist. Check every minute. If a video is removed from the YouTube playlist remove from the server's DB and remove the video file(s) from the server.
+- Settings:
+  - Can set maximum quality: 4K or 1080p (yt-dlp will download best quality). Show settings page in clients.
+- Dockerized
+  - Videos are stored on a docker volume on an NAS e.g. /mnt/user/media/yt-dlp/elliptical-workout:/videos
+
+# Web Client
+- Use vue and tailwind css.
+- Main page is a list of videos that are in DB. Show progress of download.
+- Play / pause videos
+  - Use seek previews / timeline thumbnails
+- Keep track (server wide) of video playing progress
+  - Server tracks progress on youtube account as well, poll every 5 minute or when video is paused or stopped or the client closed: sends an API request to update the progress on YouTube.
+
+
+# Android TV Client
+- Target Android TV OS 11
+- Play / pause videos
+  - Similar to Web Client
+- Keep track of video playing progress and update YouTube similar to web client
+- Similar to Web Client but works with Android TV remote control

@@ -1,0 +1,121 @@
+package app.pielliptical.tv;
+
+import android.app.Activity;
+import android.graphics.Color;
+import android.os.Bundle;
+import android.text.InputType;
+import android.view.View;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+
+import org.json.JSONException;
+import org.json.JSONObject;
+
+/** Server address, and the server-wide maximum download quality. */
+public class SettingsActivity extends Activity {
+    private Api api;
+    private EditText url;
+    private EditText password;
+    private TextView info;
+    private Button hd;
+    private Button uhd;
+
+    @Override
+    protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        api = new Api(this);
+        LinearLayout root = Ui.column(this);
+        root.setPadding(Ui.dp(this, 48), Ui.dp(this, 27), Ui.dp(this, 48), Ui.dp(this, 27));
+        root.addView(Ui.text(this, "Settings", 26, Ui.ACCENT));
+
+        root.addView(Ui.text(this, "Server address", 16, Color.WHITE));
+        url = field("192.168.1.10:8080", api.server(), InputType.TYPE_TEXT_VARIATION_URI);
+        root.addView(url);
+        root.addView(Ui.text(this, "Password (only if the server has one)", 16, Color.WHITE));
+        password = field("", api.password(), InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        root.addView(password);
+        Button save = Ui.button(this, "Save and connect");
+        save.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                api.save(url.getText().toString(), password.getText().toString());
+                url.setText(api.server());
+                load();
+            }
+        });
+        root.addView(save, Ui.params(Ui.WRAP, Ui.WRAP));
+
+        root.addView(Ui.text(this, "Maximum quality", 16, Color.WHITE));
+        LinearLayout row = Ui.row(this);
+        hd = quality("1080p");
+        uhd = quality("4k");
+        row.addView(hd);
+        row.addView(uhd);
+        root.addView(row);
+
+        info = Ui.text(this, "", 15, Ui.MUTED);
+        root.addView(info);
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setBackgroundColor(Ui.INK);
+        scroll.addView(root);
+        setContentView(scroll);
+        if (!api.server().isEmpty()) load();
+    }
+
+    private EditText field(String hint, String value, int variation) {
+        EditText e = new EditText(this);
+        e.setSingleLine();
+        e.setHint(hint);
+        e.setText(value);
+        e.setInputType(InputType.TYPE_CLASS_TEXT | variation);
+        return e;
+    }
+
+    private Button quality(final String value) {
+        Button b = Ui.button(this, value.equals("4k") ? "4K" : value);
+        b.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                try {
+                    api.send("PUT", "/api/settings", new JSONObject().put("maxQuality", value), show());
+                } catch (JSONException ignored) {
+                    // putting a string cannot fail
+                }
+            }
+        });
+        return b;
+    }
+
+    private void load() {
+        info.setText("Connecting…");
+        api.get("/api/settings", show());
+    }
+
+    private Api.Callback show() {
+        return new Api.Callback() {
+            @Override
+            public void done(JSONObject s, String error) {
+                if (error != null) {
+                    info.setText(error);
+                    return;
+                }
+                String max = s.optString("maxQuality");
+                hd.setText(max.equals("1080p") ? "✓ 1080p" : "1080p");
+                uhd.setText(max.equals("4k") ? "✓ 4K" : "4K");
+                JSONObject youtube = s.optJSONObject("youtube");
+                JSONObject ytdlp = s.optJSONObject("ytdlp");
+                JSONObject sync = s.optJSONObject("sync");
+                String text = "Connected to server.\nYouTube account: "
+                        + (youtube != null && youtube.optBoolean("connected") ? "connected" : "not connected (set up in the web page)")
+                        + "\nWatch progress cookies: " + (s.optBoolean("cookies") ? "saved" : "missing (set up in the web page)")
+                        + "\nyt-dlp: " + (ytdlp == null ? "?" : ytdlp.optString("version"));
+                if (sync != null && !sync.isNull("error")) text += "\nLast sync failed: " + sync.optString("error");
+                info.setText(text);
+            }
+        };
+    }
+}

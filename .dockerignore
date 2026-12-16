@@ -1,0 +1,8 @@
+**/node_modules
+web/dist
+android
+server/data
+server/videos
+server/test
+.env
+**/cookies.txt
