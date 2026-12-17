@@ -16,6 +16,7 @@ export function loadConfig(env = process.env) {
     ffmpeg: env.FFMPEG_BIN || 'ffmpeg',
     ffprobe: env.FFPROBE_BIN || 'ffprobe',
     syncMs: Number(env.SYNC_INTERVAL_MS || 60_000),
+    sponsorBase: env.SPONSORBLOCK_BASE || 'https://sponsor.ajay.app',
     // Overridable so tests can point at a fake YouTube.
     apiBase: env.YOUTUBE_API_BASE || 'https://www.googleapis.com/youtube/v3',
     oauthBase: env.GOOGLE_OAUTH_BASE || 'https://oauth2.googleapis.com',

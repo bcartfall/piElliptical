@@ -21,6 +21,7 @@ import android.widget.AdapterView;
 import android.widget.BaseAdapter;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
@@ -44,6 +45,8 @@ public class MainActivity extends Activity {
     private ListView list;
     private TextView status;
     private boolean visible;
+    private String highlight; // video to select once the list is on screen
+    private boolean chooseStart = true; // only once per launch
     private int generation; // drops replies from before the latest change
 
     private final Runnable poll = new Runnable() {
@@ -128,6 +131,12 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         visible = true;
+        // Coming back from the player: follow it, since it may have moved on to later videos.
+        if (PlayerActivity.lastPlayed != null) {
+            highlight = PlayerActivity.lastPlayed;
+            PlayerActivity.lastPlayed = null;
+            select();
+        }
         refresh();
     }
 
@@ -165,24 +174,74 @@ public class MainActivity extends Activity {
                 } else {
                     String keep = selectedId();
                     boolean wasEmpty = videos.isEmpty();
+                    if (chooseStart) {
+                        highlight = result.isNull("lastPlayed") ? "" : result.optString("lastPlayed");
+                    }
                     videos.clear();
                     JSONArray array = result.optJSONArray("videos");
                     for (int i = 0; array != null && i < array.length(); i++) {
                         JSONObject video = array.optJSONObject(i);
                         videos.add(video);
                         String s = video.optString("status");
-                        busy |= s.equals("queued") || s.equals("downloading") || s.equals("processing");
+                        busy |= s.equals("queued") || s.equals("downloading") || s.equals("processing")
+                                || video.optBoolean("previewPending");
                     }
                     adapter.notifyDataSetChanged();
-                    keepSelection(keep);
-                    if (wasEmpty && !videos.isEmpty()) list.requestFocus();
+                    if (chooseStart && !videos.isEmpty()) {
+                        chooseStart = false;
+                        select();
+                    } else {
+                        keepSelection(keep);
+                        if (wasEmpty && !videos.isEmpty()) list.requestFocus();
+                    }
                     JSONObject sync = result.optJSONObject("sync");
                     String failed = sync == null || sync.isNull("error") ? "" : "  ·  Sync failed: " + sync.optString("error");
-                    status.setText(videos.size() + " videos  ·  Hold OK for options" + failed);
+                    String downloading = downloadSummary();
+                    status.setText((downloading.isEmpty() ? videos.size() + " videos  ·  Hold OK for options" : downloading) + failed);
                 }
                 if (visible) handler.postDelayed(poll, busy ? 2000 : 10000);
             }
         });
+    }
+
+    /** Selects `highlight`; if that video is gone, the first one. */
+    private void select() {
+        if (highlight == null || videos.isEmpty()) return;
+        int found = 0;
+        for (int n = 0; n < videos.size(); n++) {
+            if (highlight.equals(videos.get(n).optString("id"))) found = n;
+        }
+        highlight = null;
+        final int target = found;
+        list.post(new Runnable() {
+            @Override
+            public void run() {
+                list.requestFocus();
+                list.setSelectionFromTop(target, list.getHeight() / 3);
+            }
+        });
+    }
+
+    private String downloadSummary() {
+        String active = "";
+        int waiting = 0;
+        for (JSONObject video : videos) {
+            String s = video.optString("status");
+            if (s.equals("queued")) waiting++;
+            else if (s.equals("downloading") || s.equals("processing")) active = downloadText(video) + "  ·  " + video.optString("title");
+        }
+        if (active.isEmpty()) return "";
+        return waiting > 0 ? waiting + " waiting  ·  " + active : active;
+    }
+
+    private static String downloadText(JSONObject video) {
+        if (video.optString("status").equals("processing")) return "Finishing download";
+        String text = "Downloading " + (int) (video.optDouble("progress", 0) * 100) + "%";
+        double speed = video.optDouble("speed", 0);
+        if (speed > 0) text += String.format(java.util.Locale.US, "  ·  %.1f MB/s", speed / 1e6);
+        int eta = (int) video.optDouble("eta", 0);
+        if (eta > 0) text += "  ·  " + Ui.time(eta) + " left";
+        return text;
     }
 
     private String selectedId() {
@@ -293,7 +352,15 @@ public class MainActivity extends Activity {
         ImageView thumbnail;
         TextView title;
         TextView detail;
-        ProgressBar progress;
+        ProgressBar progress; // download
+        ProgressBar watched; // along the bottom of the thumbnail
+    }
+
+    private static ProgressBar bar(MainActivity c) {
+        ProgressBar bar = new ProgressBar(c, null, android.R.attr.progressBarStyleHorizontal);
+        bar.setMax(1000);
+        bar.setProgressTintList(ColorStateList.valueOf(Ui.ACCENT));
+        return bar;
     }
 
     private class Adapter extends BaseAdapter {
@@ -328,7 +395,14 @@ public class MainActivity extends Activity {
                 row.thumbnail = new ImageView(c);
                 row.thumbnail.setScaleType(ImageView.ScaleType.CENTER_CROP);
                 row.thumbnail.setBackgroundColor(Ui.INK);
-                layout.addView(row.thumbnail, Ui.params(Ui.dp(c, 144), Ui.dp(c, 81)));
+                FrameLayout picture = new FrameLayout(c);
+                picture.addView(row.thumbnail, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
+                row.watched = bar(c);
+                // The stock bar has padding above and below, so nudge it down to sit on the edge.
+                FrameLayout.LayoutParams edge = new FrameLayout.LayoutParams(Ui.MATCH, Ui.dp(c, 12), Gravity.BOTTOM);
+                edge.bottomMargin = -Ui.dp(c, 4);
+                picture.addView(row.watched, edge);
+                layout.addView(picture, Ui.params(Ui.dp(c, 144), Ui.dp(c, 81)));
                 LinearLayout text = Ui.column(c);
                 text.setPadding(Ui.dp(c, 16), 0, 0, 0);
                 row.title = Ui.text(c, "", 18, Color.WHITE);
@@ -337,12 +411,10 @@ public class MainActivity extends Activity {
                 row.detail = Ui.text(c, "", 14, Ui.MUTED);
                 row.detail.setMaxLines(1);
                 row.detail.setEllipsize(TextUtils.TruncateAt.END);
-                row.progress = new ProgressBar(c, null, android.R.attr.progressBarStyleHorizontal);
-                row.progress.setMax(1000);
-                row.progress.setProgressTintList(ColorStateList.valueOf(Ui.ACCENT));
+                row.progress = bar(c);
                 text.addView(row.title);
                 text.addView(row.detail);
-                text.addView(row.progress, Ui.params(Ui.MATCH, Ui.dp(c, 8)));
+                text.addView(row.progress, Ui.params(Ui.MATCH, Ui.dp(c, 12)));
                 layout.addView(text, new LinearLayout.LayoutParams(0, Ui.WRAP, 1));
                 layout.setTag(row);
                 view = layout;
@@ -357,20 +429,22 @@ public class MainActivity extends Activity {
             row.title.setText(video.optString("title"));
 
             String detail = video.optString("channel") + "  ·  " + Ui.time((int) duration);
-            if (state.equals("downloading")) detail = "Downloading " + (int) (progress * 100) + "%";
+            if (state.equals("downloading") || state.equals("processing")) detail = downloadText(video);
             else if (state.equals("queued")) detail = "Waiting to download";
-            else if (state.equals("processing")) detail = "Making previews";
             else if (state.equals("unavailable")) detail = "Unavailable on YouTube";
             else if (state.equals("error")) detail = "Download failed: " + video.optString("error");
             else if (video.optBoolean("watched")) detail += "  ·  Watched";
+            if (video.optBoolean("previewPending")) detail += "  ·  Making seek previews";
             if (!video.isNull("youtubeError")) detail += "  ·  Not synced to YouTube";
             row.detail.setText(detail);
 
-            // While downloading the bar shows the download; afterwards, how far you have watched.
-            boolean ready = state.equals("ready");
-            double fraction = ready ? (duration > 0 ? watched / duration : 0) : progress;
-            row.progress.setProgress((int) (fraction * 1000));
-            row.progress.setVisibility(fraction > 0 ? View.VISIBLE : View.INVISIBLE);
+            boolean downloading = state.equals("downloading") || state.equals("processing");
+            row.progress.setProgress((int) (progress * 1000));
+            row.progress.setVisibility(downloading ? View.VISIBLE : View.GONE);
+            // Part way through shows how far; finished shows a full bar.
+            double fraction = watched > 0 && duration > 0 ? watched / duration : video.optBoolean("watched") ? 1 : 0;
+            row.watched.setProgress((int) (fraction * 1000));
+            row.watched.setVisibility(fraction > 0 ? View.VISIBLE : View.GONE);
             return view;
         }
     }

@@ -13,6 +13,11 @@ const route = ref(location.hash);
 
 const watchId = computed(() => /^#\/watch\/([\w-]{11})/.exec(route.value)?.[1]);
 const watching = computed(() => videos.value.find((v) => v.id === watchId.value));
+// The next playable video down the list; nothing after the last one.
+const nextId = computed(() => {
+  const at = videos.value.findIndex((v) => v.id === watchId.value);
+  return at < 0 ? undefined : videos.value.slice(at + 1).find((v) => v.stream)?.id;
+});
 const inSettings = computed(() => route.value === '#/settings');
 
 let timer;
@@ -29,7 +34,7 @@ async function refresh() {
   } catch (e) {
     if (mine === generation) error.value = e.message;
   }
-  const busy = videos.value.some((v) => ['queued', 'downloading', 'processing'].includes(v.status));
+  const busy = videos.value.some((v) => ['queued', 'downloading', 'processing'].includes(v.status) || v.previewPending);
   timer = setTimeout(refresh, busy ? 1500 : 10_000);
 }
 
@@ -65,7 +70,7 @@ onUnmounted(() => { window.removeEventListener('hashchange', onHash); clearTimeo
   <main class="mx-auto max-w-5xl px-4 py-5">
     <p v-if="error" role="alert" class="mb-4 rounded-md border border-red-500/50 bg-red-500/10 px-3 py-2 text-sm">{{ error }}</p>
     <Settings v-if="inSettings" />
-    <Player v-else-if="watching?.stream" :key="watching.id" :video="watching" />
+    <Player v-else-if="watching?.stream" :video="watching" :next-id="nextId" />
     <p v-else-if="watchId" class="text-muted">
       {{ !loaded ? 'Loading…' : 'This video is not ready to play.' }} <a href="#/" class="underline">Back to videos</a>
     </p>

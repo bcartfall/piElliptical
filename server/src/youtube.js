@@ -147,6 +147,26 @@ export function createYouTube(config, db) {
       return items;
     },
     durations,
+    /** Title-page facts for one video, plus the channel icon and this account's like. */
+    async details(videoId) {
+      const video = (await api('GET', 'videos', { part: 'snippet,statistics', id: videoId })).items[0];
+      if (!video) throw new YouTubeError('YouTube has no details for this video.', 404);
+      const s = video.snippet;
+      const channel = (await api('GET', 'channels', { part: 'snippet', id: s.channelId })).items[0];
+      const rating = (await api('GET', 'videos/getRating', { id: videoId })).items[0]?.rating;
+      const icons = channel?.snippet.thumbnails;
+      const count = (v) => (v === undefined ? null : Number(v)); // owners can hide counts
+      return {
+        channelName: s.channelTitle,
+        channelIcon: (icons?.medium ?? icons?.default)?.url ?? null,
+        views: count(video.statistics.viewCount),
+        likes: count(video.statistics.likeCount),
+        publishedAt: s.publishedAt ?? null,
+        description: s.description ?? '',
+        liked: rating === 'like',
+      };
+    },
+    rate: (videoId, liked) => api('POST', 'videos/rate', { id: videoId, rating: liked ? 'like' : 'none' }),
     add: (playlistId, videoId) => api('POST', 'playlistItems', { part: 'snippet' }, {
       snippet: { playlistId, resourceId: { kind: 'youtube#video', videoId } },
     }),

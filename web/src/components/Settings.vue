@@ -1,6 +1,6 @@
 <script setup>
 import { onMounted, onUnmounted, ref } from 'vue';
-import { api } from '../api.js';
+import { api, CATEGORY } from '../api.js';
 
 const settings = ref(null);
 const playlist = ref('');
@@ -33,6 +33,10 @@ async function run(fn, done = 'Saved.') {
   await load().catch(() => {});
 }
 const setQuality = (maxQuality) => run(() => api('PUT', '/settings', { maxQuality }));
+const toggleCategory = (name, on) => run(() => {
+  const chosen = settings.value.sponsorCategories.filter((c) => c !== name);
+  return api('PUT', '/settings', { sponsorCategories: on ? [...chosen, name] : chosen });
+});
 const savePlaylist = () => run(async () => {
   try {
     await api('PUT', '/settings', { playlistId: playlist.value });
@@ -66,6 +70,20 @@ onUnmounted(() => clearTimeout(timer));
         <button v-for="q in settings.qualities" :key="q" :class="settings.maxQuality === q ? 'btn-primary' : 'btn'"
           :aria-pressed="settings.maxQuality === q" :disabled="busy" @click="setQuality(q)">{{ q === '4k' ? '4K' : q }}</button>
       </div>
+    </section>
+
+    <section class="rounded-lg border border-line bg-panel p-4">
+      <h2 class="font-semibold">SponsorBlock</h2>
+      <p class="mb-3 text-sm text-muted">
+        Skip these parts automatically. Uses SponsorBlock data from
+        <a href="https://sponsor.ajay.app/" target="_blank" rel="noopener" class="underline">sponsor.ajay.app</a>.
+      </p>
+      <label v-for="c in settings.allSponsorCategories" :key="c" class="flex items-center gap-2 py-0.5 text-sm">
+        <input type="checkbox" class="accent-accent" :checked="settings.sponsorCategories.includes(c)" :disabled="busy"
+          @change="toggleCategory(c, $event.target.checked)" />
+        <span class="h-3 w-3 rounded-sm" :style="{ background: CATEGORY[c]?.color }" />
+        {{ CATEGORY[c]?.label ?? c }}
+      </label>
     </section>
 
     <section class="rounded-lg border border-line bg-panel p-4">

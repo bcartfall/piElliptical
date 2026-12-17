@@ -28,6 +28,9 @@ export function createProgress({ db, push, now = Date.now }) {
   function enqueue(videoId, position) {
     queued.set(videoId, position);
     draining ??= (async () => {
+      // Yield first: otherwise a pass that skips everything finishes before `draining` is
+      // assigned, and the queue stays stuck on that finished promise until a restart.
+      await null;
       while (queued.size) {
         const [id, pos] = queued.entries().next().value;
         queued.delete(id);

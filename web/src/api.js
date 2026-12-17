@@ -16,3 +16,24 @@ export function time(seconds) {
 }
 
 export const bytes = (n) => (!n ? '' : n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.round(n / 1e6)} MB`);
+
+/** Height/fps/codec/bitrate, e.g. 1080p/60/AV01.0.09M.08/3M */
+export function quality(media) {
+  if (!media) return '';
+  const { height, fps, codec, bitrate } = media;
+  const rate = !bitrate ? null : bitrate >= 1e6 ? `${Number((bitrate / 1e6).toFixed(1))}M` : `${Math.round(bitrate / 1e3)}K`;
+  return [height && `${height}p`, fps && Math.round(fps), codec?.toUpperCase(), rate].filter(Boolean).join('/');
+}
+
+export const compact = (n) => (n == null ? '' : new Intl.NumberFormat('en', { notation: 'compact' }).format(n));
+
+export const CATEGORY = {
+  sponsor: { label: 'Sponsor', color: '#00d400' },
+  selfpromo: { label: 'Self-promotion', color: '#ffff00' },
+  interaction: { label: 'Like and subscribe reminder', color: '#cc00ff' },
+  intro: { label: 'Intro', color: '#00ffff' },
+  outro: { label: 'Outro', color: '#0202ed' },
+  preview: { label: 'Preview or recap', color: '#008fd6' },
+  music_offtopic: { label: 'Non-music part of a music video', color: '#ff9900' },
+  filler: { label: 'Filler tangent', color: '#7300ff' },
+};

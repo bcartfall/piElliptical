@@ -47,19 +47,27 @@ yt-dlp warns that heavy use of an account can get it restricted.
 
 ## 4. Android TV
 
-Copy `piElliptical.apk` to the TV (USB stick, or `adb connect <tv-ip> && adb install piElliptical.apk`),
-open it, and enter `<nas-ip>:8080` in Settings.
+Build the APK on any x86-64 machine with Docker (your NAS works). It downloads the Android SDK and
+ExoPlayer from Google, so the first build takes a while, and running it accepts Google's SDK licences.
 
-To rebuild: `docker build -o out android/`, or run `android/build.sh` on Ubuntu 24.04
-(packages are listed at the top of the script). Keep `android/debug.keystore`; updates must be
-signed with the same key.
+```sh
+docker build -o out android/      # -> out/piElliptical.apk
+```
 
-| Remote | In the list | In the player |
-| --- | --- | --- |
-| OK | Play | Play / pause |
-| Hold OK or Menu | Move, remove, download again | |
-| Left / Right | | Pick a time with preview, jumps after a moment |
-| Back | Leave | Cancel the seek, or leave |
+Keep `android/debug.keystore` in place: an update must be signed with the same key as the app on the TV.
+Then `adb connect <tv-ip> && adb install -r out/piElliptical.apk` (or use a USB stick),
+open the app and enter `<nas-ip>:8080` in Settings.
+
+| Remote | In the list | In the player, controls hidden | Controls shown |
+| --- | --- | --- | --- |
+| OK | Play | Play / pause | Play / pause on the bar; press a button |
+| Hold OK or Menu | Move, remove, download again | | |
+| Left / Right | | Seek with preview | Seek with preview; move between buttons |
+| Up / Down | Move | Show controls | Bar / buttons (play, next, like, information) |
+| Back | Leave | Leave | Cancel the seek, or hide controls |
+
+In the web player: click to pause, double-click for fullscreen, arrows seek 5 s,
+`k`/space pause, `f` fullscreen, `m` mute, `n` next.
 
 ## Behaviour worth knowing
 
@@ -74,8 +82,19 @@ signed with the same key.
   Each add, remove or move costs about 50. For more than about 250 videos, raise `SYNC_INTERVAL_MS`.
 - **Quality.** The setting is a ceiling. YouTube's 4K is VP9 or AV1; VP9 is preferred because more
   devices decode it.
+- **Likes** use the official API and are applied to the connected account.
+- **SponsorBlock** segments are skipped automatically; choose categories in Settings. Data from
+  [SponsorBlock](https://sponsor.ajay.app/), licensed CC BY-NC-SA 4.0. Only a hash prefix of the video ID is sent.
+- **Previews** are made after a video is already playable. After an upgrade that changes preview
+  quality, existing videos are redone in the background, keeping the old previews until then.
+- **Watched** means within the last 5% (or 15 seconds). The player then moves to the next video down the list.
 - **Security.** There is no HTTPS. Keep it on your home network or behind a VPN or HTTPS proxy,
   and set `AUTH_PASSWORD` if others share the network (any username works).
+
+## Upgrading
+
+Copy the new files over the old ones, then `docker compose up -d --build`. The database upgrades
+itself. Version 1.1 replaces `android/build.sh` with a Gradle build: delete the old script.
 
 ## Development
 

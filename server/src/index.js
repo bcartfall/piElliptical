@@ -7,6 +7,7 @@ import { createLibrary } from './library.js';
 import { createProgress, ytdlpPusher } from './progress.js';
 import { createUpdater, daily } from './scheduler.js';
 import { createApp } from './app.js';
+import { createExtras } from './extras.js';
 
 const config = loadConfig();
 fs.mkdirSync(config.videosDir, { recursive: true });
@@ -17,7 +18,8 @@ const library = createLibrary({ config, db, youtube, downloader });
 const progress = createProgress({ db, push: ytdlpPusher(config) });
 const updater = createUpdater({ config, db, downloader });
 
-const server = createApp({ config, db, youtube, library, downloader, progress, updater });
+const extras = createExtras({ config, db, youtube });
+const server = createApp({ config, db, youtube, library, downloader, progress, updater, extras });
 server.listen(config.port, () => console.log(`piElliptical listening on :${server.address().port}`));
 
 downloader.recover();

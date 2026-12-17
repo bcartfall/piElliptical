@@ -38,9 +38,13 @@ function end() {
   dragId.value = null;
   overIndex.value = null;
 }
+// Part way through shows how far; finished shows a full bar.
+const watchedPercent = (v) => (v.position ? Math.min(100, (v.position / v.duration) * 100) : v.watched ? 100 : 0);
+
 function status(v) {
   if (v.status === 'queued') return 'Waiting to download';
-  if (v.status === 'processing') return 'Making previews';
+  if (v.status === 'processing') return 'Finishing download';
+  if (v.previewPending) return 'Ready to play · making seek previews';
   if (v.status === 'unavailable') return 'Unavailable on YouTube';
   if (v.status === 'downloading') {
     const rate = v.speed ? ` · ${(v.speed / 1e6).toFixed(1)} MB/s` : '';
@@ -79,7 +83,7 @@ function status(v) {
         class="relative aspect-video w-32 shrink-0 overflow-hidden rounded bg-ink sm:w-44">
         <img v-if="v.thumbnail" :src="v.thumbnail" alt="" draggable="false" class="h-full w-full object-cover" />
         <span class="absolute right-1 bottom-1.5 rounded bg-black/80 px-1 text-xs">{{ time(v.duration) }}</span>
-        <span v-if="v.position" class="absolute bottom-0 left-0 h-1 bg-accent" :style="{ width: `${(v.position / v.duration) * 100}%` }" />
+        <span v-if="watchedPercent(v)" class="absolute bottom-0 left-0 h-1 bg-accent" data-testid="watched-bar" :style="{ width: `${watchedPercent(v)}%` }" />
       </component>
 
       <div class="min-w-0 flex-1">

@@ -25,7 +25,6 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /** HTTP access to the piElliptical server. No third-party libraries. */
-// Note: no lambdas anywhere in this app; the dx tool used by build.sh cannot translate them.
 final class Api {
     interface Callback {
         void done(JSONObject result, String error);
@@ -39,7 +38,7 @@ final class Api {
     private static final ExecutorService IO = Executors.newFixedThreadPool(3);
     /** Single thread so progress reports arrive in the order they happened. */
     private static final ExecutorService ORDERED = Executors.newSingleThreadExecutor();
-    private static final LruCache<String, Bitmap> IMAGES = new LruCache<String, Bitmap>(24 * 1024 * 1024) {
+    private static final LruCache<String, Bitmap> IMAGES = new LruCache<String, Bitmap>(48 * 1024 * 1024) {
         @Override
         protected int sizeOf(String key, Bitmap value) {
             return value.getByteCount();

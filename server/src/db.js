@@ -31,6 +31,12 @@ const MIGRATIONS = [
      missing_count INTEGER NOT NULL DEFAULT 0,
      added_at INTEGER NOT NULL
    );`,
+  `ALTER TABLE videos ADD COLUMN media TEXT;
+   ALTER TABLE videos ADD COLUMN preview_error TEXT;
+   ALTER TABLE videos ADD COLUMN info TEXT;
+   ALTER TABLE videos ADD COLUMN info_at INTEGER;
+   ALTER TABLE videos ADD COLUMN segments TEXT;
+   ALTER TABLE videos ADD COLUMN segments_at INTEGER;`,
 ];
 
 export function openDb(dataDir) {

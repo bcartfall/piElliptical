@@ -6,13 +6,18 @@ import android.os.Bundle;
 import android.text.InputType;
 import android.view.View;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
+import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
+
+import java.util.HashSet;
+import java.util.Set;
 
 /** Server address, and the server-wide maximum download quality. */
 public class SettingsActivity extends Activity {
@@ -22,6 +27,7 @@ public class SettingsActivity extends Activity {
     private TextView info;
     private Button hd;
     private Button uhd;
+    private LinearLayout categories;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -55,6 +61,10 @@ public class SettingsActivity extends Activity {
         row.addView(hd);
         row.addView(uhd);
         root.addView(row);
+
+        root.addView(Ui.text(this, "SponsorBlock: skip these parts (data from sponsor.ajay.app)", 16, Color.WHITE));
+        categories = Ui.column(this);
+        root.addView(categories);
 
         info = Ui.text(this, "", 15, Ui.MUTED);
         root.addView(info);
@@ -106,6 +116,7 @@ public class SettingsActivity extends Activity {
                 String max = s.optString("maxQuality");
                 hd.setText(max.equals("1080p") ? "✓ 1080p" : "1080p");
                 uhd.setText(max.equals("4k") ? "✓ 4K" : "4K");
+                showCategories(s.optJSONArray("allSponsorCategories"), s.optJSONArray("sponsorCategories"));
                 JSONObject youtube = s.optJSONObject("youtube");
                 JSONObject ytdlp = s.optJSONObject("ytdlp");
                 JSONObject sync = s.optJSONObject("sync");
@@ -117,5 +128,44 @@ public class SettingsActivity extends Activity {
                 info.setText(text);
             }
         };
+    }
+
+    /** Built once from the server's list, then only the ticks are updated, so focus stays put. */
+    private void showCategories(JSONArray all, JSONArray chosen) {
+        if (all == null || chosen == null) return;
+        Set<String> on = new HashSet<String>();
+        for (int i = 0; i < chosen.length(); i++) on.add(chosen.optString(i));
+        if (categories.getChildCount() == 0) {
+            for (int i = 0; i < all.length(); i++) {
+                CheckBox box = new CheckBox(this);
+                box.setText(Ui.categoryLabel(all.optString(i)));
+                box.setTextColor(Ui.categoryColor(all.optString(i)));
+                box.setTag(all.optString(i));
+                box.setOnClickListener(new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        saveCategories();
+                    }
+                });
+                categories.addView(box);
+            }
+        }
+        for (int i = 0; i < categories.getChildCount(); i++) {
+            CheckBox box = (CheckBox) categories.getChildAt(i);
+            box.setChecked(on.contains((String) box.getTag()));
+        }
+    }
+
+    private void saveCategories() {
+        JSONArray chosen = new JSONArray();
+        for (int i = 0; i < categories.getChildCount(); i++) {
+            CheckBox box = (CheckBox) categories.getChildAt(i);
+            if (box.isChecked()) chosen.put(box.getTag());
+        }
+        try {
+            api.send("PUT", "/api/settings", new JSONObject().put("sponsorCategories", chosen), show());
+        } catch (JSONException ignored) {
+            // putting an array cannot fail
+        }
     }
 }

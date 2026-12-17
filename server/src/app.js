@@ -2,7 +2,8 @@ import http from 'node:http';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { authorised, readJson, sameOrigin, sendFile, sendJson } from './http.js';
-import { QUALITIES } from './downloader.js';
+import { PREVIEW, QUALITIES, previewIsCurrent } from './downloader.js';
+import { CATEGORIES, DEFAULT_CATEGORIES } from './extras.js';
 import { parsePlaylistId } from './youtube.js';
 import { hasCookies, saveCookies } from './cookies.js';
 
@@ -17,14 +18,18 @@ export function publicVideo(row) {
     youtubeSyncedAt: row.youtube_synced_at, youtubeError: row.youtube_error,
     thumbnail: row.status === 'ready' ? `${media}/thumb.jpg` : row.thumbnail_url,
     stream: row.status === 'ready' ? `${media}/video.mp4` : null,
+    media: row.media ? JSON.parse(row.media) : null,
+    previewPending: row.status === 'ready' && !previewIsCurrent(sprite) && row.preview_error !== `v${PREVIEW.version}`,
+    // The layout travels with the sheets, so clients work with sets made under older settings.
     preview: sprite && {
       ...sprite,
-      urls: Array.from({ length: sprite.sheets }, (_, i) => `${media}/sheet_${String(i + 1).padStart(3, '0')}.jpg`),
+      urls: Array.from({ length: sprite.sheets },
+        (_, i) => `${media}/${sprite.prefix ?? 'sheet_'}${String(i + 1).padStart(3, '0')}.jpg`),
     },
   };
 }
 
-export function createApp({ config, db, youtube, library, downloader, progress, updater }) {
+export function createApp({ config, db, youtube, library, downloader, progress, updater, extras }) {
   const background = (p) => p.catch((e) => console.warn(e.message));
   let ytdlpVersion;
 
@@ -36,13 +41,17 @@ export function createApp({ config, db, youtube, library, downloader, progress, 
       playlistId: library.playlistId(),
       youtube: { connected: youtube.connected(), pending: youtube.pendingAuth() },
       cookies: hasCookies(config),
+      sponsorCategories: db.getSetting('sponsorCategories', DEFAULT_CATEGORIES),
+      allSponsorCategories: CATEGORIES,
       sync: library.state,
       ytdlp: { version: ytdlpVersion, lastUpdate: db.getSetting('lastUpdate') },
     };
   }
 
   const routes = [
-    ['GET', /^\/api\/videos$/, () => ({ videos: db.all().map(publicVideo), sync: library.state })],
+    ['GET', /^\/api\/videos$/, () => ({
+      videos: db.all().map(publicVideo), sync: library.state, lastPlayed: db.getSetting('lastPlayed'),
+    })],
     ['POST', /^\/api\/videos$/, async ({ body }) => publicVideo(await library.add(body.url))],
     ['GET', /^\/api\/videos\/([\w-]{11})$/, ({ id }) => {
       const row = db.get(id);
@@ -58,7 +67,15 @@ export function createApp({ config, db, youtube, library, downloader, progress, 
     ['POST', /^\/api\/videos\/([\w-]{11})\/progress$/, ({ id, body }) => {
       const row = progress.report(id, body);
       if (!row) throw Object.assign(new Error('No such video.'), { status: 404 });
+      // Only "playing" counts: a late "stopped" from the previous video must not win.
+      if (body.state === 'playing') db.setSetting('lastPlayed', id);
       return { position: row.position, watched: Boolean(row.watched) };
+    }],
+    ['GET', /^\/api\/videos\/([\w-]{11})\/details$/, ({ id }) => extras.details(id)],
+    ['GET', /^\/api\/videos\/([\w-]{11})\/segments$/, ({ id }) => extras.segments(id)],
+    ['POST', /^\/api\/videos\/([\w-]{11})\/like$/, ({ id, body }) => {
+      if (typeof body.liked !== 'boolean') throw Object.assign(new Error('liked must be true or false'), { status: 400 });
+      return extras.like(id, body.liked);
     }],
     // Retry a failed download, or fetch again at the current quality setting.
     ['POST', /^\/api\/videos\/([\w-]{11})\/redownload$/, async ({ id }) => {
@@ -75,6 +92,13 @@ export function createApp({ config, db, youtube, library, downloader, progress, 
       if (body.maxQuality !== undefined) {
         if (!Object.hasOwn(QUALITIES, body.maxQuality)) throw Object.assign(new Error('Unknown quality'), { status: 400 });
         db.setSetting('maxQuality', body.maxQuality);
+      }
+      if (body.sponsorCategories !== undefined) {
+        const list = body.sponsorCategories;
+        if (!Array.isArray(list) || !list.every((c) => CATEGORIES.includes(c))) {
+          throw Object.assign(new Error('Unknown SponsorBlock category'), { status: 400 });
+        }
+        db.setSetting('sponsorCategories', list);
       }
       if (body.playlistId !== undefined) {
         const id = parsePlaylistId(body.playlistId);
@@ -122,7 +146,7 @@ export function createApp({ config, db, youtube, library, downloader, progress, 
       }
       if (req.method !== 'GET' && req.method !== 'HEAD') return sendJson(res, 404, { error: 'Not found' });
 
-      const media = /^\/media\/([\w-]{11})\/(video\.mp4|thumb\.jpg|sheet_\d{3}\.jpg)$/.exec(pathname);
+      const media = /^\/media\/([\w-]{11})\/(video\.mp4|thumb\.jpg|(?:sheet_|p\d+_[a-z0-9]+_)\d{3}\.jpg)$/.exec(pathname);
       if (media) return await sendFile(req, res, path.join(config.videosDir, media[1], media[2]));
       if (pathname.startsWith('/api/') || pathname.startsWith('/media/')) return sendJson(res, 404, { error: 'Not found' });
 

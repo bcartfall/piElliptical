@@ -35,8 +35,56 @@ test('sync, download, stream, edit playlist, watch progress', async (t) => {
   assert.equal(list[0].status, 'ready');
   assert.equal(list[0].height, 360);
   assert.ok(list[0].preview.urls.length >= 1);
+  assert.equal(list[0].preview.width, 320);
+  assert.equal(list[0].preview.count, 12);
+  assert.equal(list[0].media.fps, 30);
+  assert.match(list[0].media.codec, /^avc1\./);
+
+  await t.test('details, likes, SponsorBlock, last played', async () => {
+    const details = (await s.call('GET', `/api/videos/${A}/details`)).body;
+    assert.equal(details.views, 1234);
+    assert.equal(details.channelIcon, 'https://example/icon.jpg');
+    assert.equal(details.liked, false);
+    const liked = (await s.call('POST', `/api/videos/${A}/like`, { liked: true })).body;
+    assert.deepEqual([liked.liked, liked.likes, s.fake.state.rating], [true, 11, 'like']);
+    assert.equal((await s.call('POST', `/api/videos/${A}/like`, { liked: false })).body.likes, 10);
+
+    const segments = async () => (await s.call('GET', `/api/videos/${A}/segments`)).body.segments;
+    assert.deepEqual(await segments(), [{ start: 20, end: 30, category: 'sponsor' }]);
+    await s.call('PUT', '/api/settings', { sponsorCategories: ['sponsor', 'intro'] });
+    assert.equal((await segments()).length, 2);
+    assert.equal(s.fake.state.sponsorQueries.length, 1); // cached
+    assert.match(s.fake.state.sponsorQueries[0], /\/[0-9a-f]{4}$/);
+
+    await s.call('POST', `/api/videos/${B}/progress`, { position: 1, state: 'playing' });
+    await s.call('POST', `/api/videos/${A}/progress`, { position: 1, state: 'stopped' });
+    assert.equal((await s.call('GET', '/api/videos')).body.lastPlayed, B);
+  });
+
+  await t.test('previews from older settings are rebuilt, old sheets removed', async () => {
+    const dir = path.join(s.config.videosDir, A);
+    fs.writeFileSync(path.join(dir, 'sheet_001.jpg'), 'old');
+    s.db.update(A, { sprite: JSON.stringify({ interval: 5, cols: 5, rows: 5, width: 160, height: 90, sheets: 1 }) });
+    const before = (await s.call('GET', `/api/videos/${A}`)).body;
+    assert.equal(before.status, 'ready');
+    assert.equal(before.previewPending, true);
+    assert.equal(before.preview.width, 160); // the old set stays usable meanwhile
+    assert.ok(before.preview.urls[0].endsWith('/sheet_001.jpg'));
+    assert.ok(before.stream);
+    s.db.update(A, { position: 0 });
+    const { createDownloader } = await import('../src/downloader.js');
+    const worker = createDownloader({ config: s.config, db: s.db });
+    worker.kick();
+    await s.settle();
+    await worker.stop();
+    const after = (await s.call('GET', `/api/videos/${A}`)).body;
+    assert.equal(after.preview.width, 320);
+    assert.equal((await fetch(s.url + after.preview.urls[0])).status, 200);
+    assert.equal(fs.existsSync(path.join(dir, 'sheet_001.jpg')), false);
+  });
 
   await t.test('range requests', async () => {
+    const list = (await s.call('GET', '/api/videos')).body.videos; // sheet names change on rebuild
     const res = await fetch(s.url + list[0].stream, { headers: { range: 'bytes=100-199' } });
     assert.equal(res.status, 206);
     assert.equal((await res.arrayBuffer()).byteLength, 100);
@@ -80,13 +128,14 @@ test('sync, download, stream, edit playlist, watch progress', async (t) => {
       await s.progress.idle();
     };
     await report(5, 'playing');
-    assert.equal(s.pushes.length, 0);
+    assert.equal(s.pushes.filter(([id]) => id === C).length, 0);
     assert.equal(s.db.get(C).position, 5);
     s.clock.t += 5 * 60_000;
     await report(20, 'playing');
     assert.deepEqual(s.pushes.at(-1), [C, 20]);
     await report(25, 'paused');
     assert.deepEqual(s.pushes.at(-1), [C, 25]);
+    await report(25, 'paused'); // an unchanged position must not stall later pushes
     await report(30, 'playing');
     s.clock.t += 60_000;
     s.progress.sweep();

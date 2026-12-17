@@ -47,6 +47,44 @@ final class Ui {
         return new LinearLayout.LayoutParams(width, height);
     }
 
+    private static final String[][] CATEGORIES = {
+            {"sponsor", "Sponsor", "#00d400"},
+            {"selfpromo", "Self-promotion", "#ffff00"},
+            {"interaction", "Like and subscribe reminder", "#cc00ff"},
+            {"intro", "Intro", "#00ffff"},
+            {"outro", "Outro", "#0202ed"},
+            {"preview", "Preview or recap", "#008fd6"},
+            {"music_offtopic", "Non-music part of a music video", "#ff9900"},
+            {"filler", "Filler tangent", "#7300ff"},
+    };
+
+    static String categoryLabel(String id) {
+        for (String[] c : CATEGORIES) if (c[0].equals(id)) return c[1];
+        return id;
+    }
+
+    static int categoryColor(String id) {
+        for (String[] c : CATEGORIES) if (c[0].equals(id)) return Color.parseColor(c[2]);
+        return ACCENT;
+    }
+
+    /** Height/fps/codec/bitrate, e.g. 1080p/60/AV01.0.09M.08/3M */
+    static String quality(org.json.JSONObject media) {
+        if (media == null) return "";
+        java.util.List<String> parts = new java.util.ArrayList<String>();
+        if (media.optInt("height") > 0) parts.add(media.optInt("height") + "p");
+        if (media.optInt("fps") > 0) parts.add(String.valueOf(media.optInt("fps")));
+        String codec = media.isNull("codec") ? "" : media.optString("codec");
+        if (!codec.isEmpty()) parts.add(codec.toUpperCase(java.util.Locale.US));
+        double rate = media.optDouble("bitrate", 0);
+        if (rate >= 1e6) {
+            parts.add(new java.text.DecimalFormat("0.#").format(rate / 1e6) + "M");
+        } else if (rate > 0) {
+            parts.add(Math.round(rate / 1000) + "K");
+        }
+        return android.text.TextUtils.join("/", parts);
+    }
+
     static final int MATCH = ViewGroup.LayoutParams.MATCH_PARENT;
     static final int WRAP = ViewGroup.LayoutParams.WRAP_CONTENT;
 

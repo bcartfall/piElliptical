@@ -1,7 +1,9 @@
-// One-at-a-time yt-dlp queue, followed by thumbnail and seek-preview generation.
+// One-at-a-time yt-dlp queue. Videos are playable as soon as they are downloaded; a second
+// worker makes the seek previews afterwards.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
 import fsSync from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import { cookieArgs } from './cookies.js';
@@ -9,6 +11,9 @@ import { cookieArgs } from './cookies.js';
 export const QUALITIES = { '1080p': 1080, '4k': 2160 };
 const MAX_ATTEMPTS = 5;
 const PREFIX = 'PIE|';
+
+// Seek preview layout. Bump `version` to have every video's previews rebuilt (e.g. new JPEG settings).
+export const PREVIEW = { version: 2, width: 320, height: 180, cols: 5, rows: 5 };
 
 export function ytdlpArgs(config, videoId, quality, outDir) {
   return [
@@ -22,6 +27,8 @@ export function ytdlpArgs(config, videoId, quality, outDir) {
     '--progress', '--progress-template',
     `download:${PREFIX}%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.speed)s|%(progress.eta)s|%(info.format_id)s`,
     ...cookieArgs(config),
+    // yt-dlp's codec string (e.g. av01.0.09M.08), shown in the players.
+    '--no-simulate', '--print-to-file', 'after_move:%(.{vcodec})j', path.join(outDir, 'info.json'),
     '-o', path.join(outDir, 'video.%(ext)s'),
     '--', `https://www.youtube.com/watch?v=${videoId}`,
   ];
@@ -56,22 +63,26 @@ function run(command, args, { onLine, onChild } = {}) {
   });
 }
 
-export async function makePreviews(config, file, dir, duration) {
+export async function makePreviews(config, file, dir, duration, onChild) {
+  const { version, width, height, cols, rows } = PREVIEW;
   const interval = Math.max(5, Math.ceil(duration / 200));
-  const [cols, rows, width, height] = [5, 5, 160, 90];
-  for (const name of await fs.readdir(dir)) {
-    if (name.startsWith('sheet_')) await fs.rm(path.join(dir, name));
-  }
+  // A new prefix each time: players and caches keep the old sheets until the new set is complete.
+  const prefix = `p${version}_${Date.now().toString(36)}_`;
   await run(config.ffmpeg, [
     '-v', 'error', '-y',
     '-skip_frame', 'nokey', // decode keyframes only: far cheaper for 4K on a NAS
     '-i', file, '-an',
-    '-vf', `fps=1/${interval},scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,tile=${cols}x${rows}`,
-    '-q:v', '5', path.join(dir, 'sheet_%03d.jpg'),
-  ]);
-  const sheets = (await fs.readdir(dir)).filter((n) => n.startsWith('sheet_')).length;
-  return { interval, cols, rows, width, height, sheets };
+    '-vf', `fps=1/${interval},scale=${width}:${height}:force_original_aspect_ratio=decrease:flags=lanczos,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,tile=${cols}x${rows}`,
+    '-q:v', '2', '-qmin', '1', path.join(dir, `${prefix}%03d.jpg`),
+  ], { onChild });
+  const sheets = (await fs.readdir(dir)).filter((n) => n.startsWith(prefix)).length;
+  if (!sheets) throw new Error('ffmpeg produced no preview sheets');
+  const count = Math.min(Math.ceil(duration / interval), sheets * cols * rows);
+  return { version, interval, cols, rows, width, height, sheets, count, prefix };
 }
+
+export const previewIsCurrent = (sprite) =>
+  Boolean(sprite) && ['version', 'width', 'height', 'cols', 'rows'].every((k) => sprite[k] === PREVIEW[k]);
 
 async function saveThumbnail(config, url, file, target, duration) {
   if (url) {
@@ -81,20 +92,53 @@ async function saveThumbnail(config, url, file, target, duration) {
   await run(config.ffmpeg, ['-v', 'error', '-y', '-ss', String(duration / 10), '-i', file, '-frames:v', '1', '-vf', 'scale=640:-2', target]);
 }
 
+/** RFC 6381 style codec string from ffprobe, for files where yt-dlp's was not recorded. */
+export function codecString(s) {
+  const depth = /12/.test(s.pix_fmt) ? '12' : /10/.test(s.pix_fmt) ? '10' : '08';
+  const two = (n) => String(n).padStart(2, '0');
+  if (s.codec_name === 'av1' && s.level >= 0) return `av01.0.${two(s.level)}M.${depth}`;
+  if (s.codec_name === 'vp9') return s.level > 0 ? `vp09.0${depth === '08' ? 0 : 2}.${two(s.level)}.${depth}` : 'vp9';
+  if (s.codec_name === 'h264' && s.level > 0) {
+    const profile = { Baseline: '4200', 'Constrained Baseline': '42E0', Main: '4D40', High: '6400' }[s.profile] ?? '6400';
+    return `avc1.${profile}${s.level.toString(16).padStart(2, '0').toUpperCase()}`;
+  }
+  return s.codec_name ?? '';
+}
+
 export async function probe(config, file) {
   const json = JSON.parse(await run(config.ffprobe, [
-    '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height:format=duration,size', '-of', 'json', file,
+    '-v', 'error', '-select_streams', 'v:0', '-show_entries',
+    'stream=width,height,codec_name,profile,level,pix_fmt,avg_frame_rate,bit_rate:format=duration,size', '-of', 'json', file,
   ]));
   const s = json.streams?.[0] ?? {};
+  const duration = Number(json.format?.duration) || 0;
+  const size = Number(json.format?.size) || null;
+  const [num, den] = String(s.avg_frame_rate ?? '').split('/').map(Number);
+  const height = Math.min(s.width || 0, s.height || 0) || null; // "1080p" means the short side
   return {
-    height: Math.min(s.width || 0, s.height || 0) || null, // "1080p" means the short side
-    duration: Number(json.format?.duration) || 0,
-    size: Number(json.format?.size) || null,
+    height, duration, size,
+    media: {
+      height,
+      fps: den ? Math.round(num / den) : null,
+      codec: codecString(s),
+      bitrate: Number(s.bit_rate) || (size && duration ? Math.round((size * 8) / duration) : null),
+    },
   };
+}
+
+async function probeWithCodec(config, file, dir) {
+  const info = await probe(config, file);
+  const printed = await fs.readFile(path.join(dir, 'info.json'), 'utf8').catch(() => '');
+  try {
+    const { vcodec } = JSON.parse(printed.trim().split('\n').at(-1));
+    if (vcodec && vcodec !== 'none') info.media.codec = vcodec;
+  } catch { /* no record; keep the ffprobe guess */ }
+  return info;
 }
 
 export function createDownloader({ config, db }) {
   let current = null; // { videoId, child, cancelled, done }
+  let previewing = null; // same shape, for the preview worker
   let paused = false;
   let stopped = false;
 
@@ -111,6 +155,7 @@ export function createDownloader({ config, db }) {
     const file = path.join(dir, 'video.mp4');
     db.update(id, { status: 'downloading', progress: 0, error: null });
     await fs.mkdir(dir, { recursive: true });
+    await fs.rm(path.join(dir, 'info.json'), { force: true }); // yt-dlp appends to it
 
     const formats = [];
     await run(config.ytdlp, ytdlpArgs(config, id, db.getSetting('maxQuality', '1080p'), dir), {
@@ -131,20 +176,60 @@ export function createDownloader({ config, db }) {
     if (!fsSync.existsSync(file)) throw new Error('yt-dlp finished but produced no video.mp4');
 
     db.update(id, { status: 'processing', progress: 0.99, speed: null, eta: null });
-    const info = await probe(config, file);
-    // A missing preview or thumbnail should not make the video unplayable.
-    const sprite = await makePreviews(config, file, dir, info.duration).catch((e) => {
-      console.warn(`previews failed for ${id}: ${e.message}`);
-      return null;
-    });
+    const info = await probeWithCodec(config, file, dir);
     await saveThumbnail(config, row.thumbnail_url, file, path.join(dir, 'thumb.jpg'), info.duration)
       .catch((e) => console.warn(`thumbnail failed for ${id}: ${e.message}`));
     if (job.cancelled) return;
     db.update(id, {
       status: 'ready', progress: 1, attempts: 0, error: null,
       height: info.height, size: info.size, duration: info.duration || row.duration,
-      sprite: sprite && JSON.stringify(sprite),
+      media: JSON.stringify(info.media), sprite: null, preview_error: null, segments: null,
     });
+    kickPreviews();
+  }
+
+  // Ready videos whose previews are missing or from older settings, in playlist order.
+  function nextPreview() {
+    return db.all().find((v) => v.status === 'ready'
+      && v.preview_error !== `v${PREVIEW.version}`
+      && (!v.media || !previewIsCurrent(v.sprite && JSON.parse(v.sprite))));
+  }
+
+  async function preview(row, job) {
+    const id = row.video_id;
+    const dir = path.join(config.videosDir, id);
+    const file = path.join(dir, 'video.mp4');
+    // Videos downloaded by an older version have no media details yet.
+    if (!row.media) db.update(id, { media: JSON.stringify((await probeWithCodec(config, file, dir)).media) });
+    if (previewIsCurrent(row.sprite && JSON.parse(row.sprite))) return;
+    const sprite = await makePreviews(config, file, dir, row.duration, (child) => {
+      job.child = child;
+      try { os.setPriority(child.pid, 10); } catch { /* playback priority is a nicety */ }
+      if (job.cancelled) kill(child);
+    });
+    if (job.cancelled) return;
+    db.update(id, { sprite: JSON.stringify(sprite), preview_error: null });
+    for (const name of await fs.readdir(dir)) {
+      if (/^(sheet_|p\d+_)/.test(name) && !name.startsWith(sprite.prefix)) await fs.rm(path.join(dir, name), { force: true });
+    }
+  }
+
+  function kickPreviews() {
+    if (previewing || stopped) return;
+    const row = nextPreview();
+    if (!row) return;
+    const job = { videoId: row.video_id, child: null, cancelled: false };
+    previewing = job;
+    job.done = preview(row, job)
+      .catch((e) => {
+        if (job.cancelled) return;
+        console.warn(`previews failed for ${row.video_id}: ${e.message}`);
+        db.update(row.video_id, { preview_error: `v${PREVIEW.version}` });
+      })
+      .finally(() => {
+        previewing = null;
+        setImmediate(kickPreviews);
+      });
   }
 
   function kill(child) {
@@ -152,6 +237,7 @@ export function createDownloader({ config, db }) {
   }
 
   function kick() {
+    kickPreviews();
     if (current || paused || stopped) return;
     const row = next();
     if (!row) return;
@@ -179,11 +265,12 @@ export function createDownloader({ config, db }) {
       db.raw.prepare(`UPDATE videos SET status = 'queued', progress = 0 WHERE status IN ('downloading', 'processing')`).run();
     },
     async cancel(videoId) {
-      const job = current;
-      if (job?.videoId !== videoId) return;
-      job.cancelled = true;
-      if (job.child) kill(job.child);
-      await job.done;
+      for (const job of [current, previewing]) {
+        if (job?.videoId !== videoId) continue;
+        job.cancelled = true;
+        if (job.child) kill(job.child);
+        await job.done;
+      }
     },
     /** Run fn while no download is active (used for updating yt-dlp). */
     async whilePaused(fn) {
@@ -198,7 +285,7 @@ export function createDownloader({ config, db }) {
     },
     async stop() {
       stopped = true;
-      if (current) await this.cancel(current.videoId);
+      for (const job of [current, previewing]) if (job) await this.cancel(job.videoId);
     },
   };
 }

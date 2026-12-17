@@ -11,6 +11,12 @@ Self-hosted YouTube playlist downloader and player ("SmartTube-like"), for watch
 - Web client: Vue + Tailwind; list with progress; play/pause; seek previews.
 - Android TV client targeting Android 11, driven by the remote.
 - Watch position is server-wide and pushed to YouTube on pause/stop/close and every 5 minutes.
+- 320x180 high-quality previews, made without blocking playback.
+- Both players: YouTube-like controls (no +-10 s buttons), SponsorBlock, like/unlike, quality line
+  `1080p/60/AV01.0.09M.08/3M`, channel/views/likes/description, auto-advance when watched,
+  full bar on watched thumbnails. Web: double-click fullscreen.
+- TV: ExoPlayer, preview follows the knob, download progress, last played selected at launch
+  (first video if it is gone).
 
 ## Layout
 | Path | Role |
@@ -19,16 +25,18 @@ Self-hosted YouTube playlist downloader and player ("SmartTube-like"), for watch
 | `server/src/app.js` | routes, `publicVideo()` (the JSON both clients read), static and media files |
 | `server/src/library.js` | playlist sync, add/remove/move (all under one lock) |
 | `server/src/youtube.js` | Data API v3, OAuth device flow, ID parsing |
-| `server/src/downloader.js` | yt-dlp queue, thumbnails, preview sprite sheets |
+| `server/src/downloader.js` | yt-dlp queue, media info, and a separate preview worker |
+| `server/src/extras.js` | cached video details, likes, SponsorBlock |
 | `server/src/progress.js` | watch position and when to push it |
 | `server/scripts/push_progress.py` | sends a position to YouTube through yt-dlp internals |
 | `web/src/` | Vue app, hash routing, no store |
-| `android/src/` | Java, framework APIs only |
+| `android/src/` | Java; Media3 ExoPlayer is the only library |
+| `android/build.gradle`, `Dockerfile` | Gradle build (non-standard source layout, see `sourceSets`) |
 
 ## Commands
 - `cd server && npm test` (node:test with a fake YouTube and fake yt-dlp; needs ffmpeg)
 - `cd web && npm run build`
-- `android/build.sh` or `docker build -o out android/`
+- `docker build -o out android/` (or Gradle 9.1+ / JDK 17 / SDK 36: `gradle assembleRelease`)
 - `docker compose up -d --build`
 
 ## Rules
@@ -37,11 +45,12 @@ Self-hosted YouTube playlist downloader and player ("SmartTube-like"), for watch
 - Never delete videos from a partial or failed playlist listing. Keep the two-miss rule,
   the add grace period and the removal tombstones (YouTube listings lag behind writes).
 - API changes are additive: an installed TV app may be older than the server.
-- Android: **no lambdas or method references** (`dalvik-exchange` cannot translate them), no APIs
-  above level 23 at compile time, no third-party libraries. Moving to Gradle, Kotlin and Media3
-  is reasonable once Google's Maven repository is reachable; keep the application ID and keystore.
+- Android: targetSdk 30, minSdk 26. Keep the application ID and `debug.keystore`.
+  Media3 version, compileSdk, AGP and Gradle move together: check Media3's `gradle/libs.versions.toml`.
+- Preview layout lives in `PREVIEW` (`downloader.js`). Bump `version` when changing how sheets are made.
+  Clients must read size, grid, interval and count from each video's `preview`, never assume them.
 - Secrets (refresh token in the DB, `cookies.txt`) are never returned by the API or logged.
-- Bump `versionCode` in `AndroidManifest.xml` for each released APK.
+- Bump `versionCode` in `android/build.gradle` for each released APK.
 
 ## API
 All JSON. Optional Basic auth (`AUTH_PASSWORD`). Writes must be `application/json`.
@@ -49,21 +58,25 @@ All JSON. Optional Basic auth (`AUTH_PASSWORD`). Writes must be `application/jso
 - `POST /api/videos/:id/move {index}`, `/redownload`, `/progress {position, state: playing|paused|stopped|closed}`
 - `POST /api/sync`, `GET/PUT /api/settings {maxQuality, playlistId, confirm}`, `PUT /api/cookies {cookies}`
 - `POST /api/youtube/connect|disconnect`, `POST /api/ytdlp/update`
-- `GET /media/:id/video.mp4|thumb.jpg|sheet_NNN.jpg` (ranges supported)
+- `GET /api/videos/:id/details`, `POST /api/videos/:id/like {liked}`, `GET /api/videos/:id/segments`
+- `PUT /api/settings {sponsorCategories}`; the video list includes `lastPlayed`
+- Videos carry `media {height,fps,codec,bitrate}`, `preview`, `previewPending`
+- `GET /media/:id/p<version>_<stamp>_NNN.jpg` preview sheets (`sheet_NNN.jpg` for 1.0 files)
+- `GET /media/:id/video.mp4|thumb.jpg` (ranges supported)
 
 Clients report `playing` every 10 s. Silence for 45 s counts as closed.
 
 ## Environment
 `PORT DATA_DIR VIDEOS_DIR WEB_DIR AUTH_PASSWORD GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET PLAYLIST_ID
 SYNC_INTERVAL_MS YTDLP_BIN YTDLP_PYTHON FFMPEG_BIN FFPROBE_BIN SKIP_STARTUP_UPDATE`
-(`YOUTUBE_API_BASE`, `GOOGLE_OAUTH_BASE` are for tests.)
+(`YOUTUBE_API_BASE`, `GOOGLE_OAUTH_BASE`, `SPONSORBLOCK_BASE` are for tests.)
 
-## Status at first delivery (December 2026)
-Tested: server tests; web list, drag reorder, playback, seek, previews in headless Chromium,
-against fakes. APK compiles and verifies.
-**Not yet tested:** Docker image build, real Google sign-in and playlist calls, real yt-dlp
-downloads, `push_progress.py` against a real account, the APK on a TV or emulator.
-Check these first when something misbehaves, and update this section as they are confirmed.
+## Status at 1.1 (December 2026)
+Tested: server tests; web player in headless Chromium against fakes; real yt-dlp options against a
+local file. Android source type-checks against Media3 1.11.1 sources.
+**Not yet tested:** the Gradle/Docker APK build, the server Docker image, the 1.1 app on a TV,
+real Google, SponsorBlock and yt-dlp traffic. The owner reported 1.0 could not play VP9 4K;
+confirm ExoPlayer fixes it (if not, the TV's decoder is the limit).
 
 ## Likely breakage
 - Downloads fail: yt-dlp is out of date (Settings, Update now), needs fresh cookies, or YouTube changed.
@@ -71,4 +84,4 @@ Check these first when something misbehaves, and update this section as they are
 - Progress stops syncing: `push_progress.py` overrides `YoutubeIE._mark_watched`; compare with upstream.
 
 ## Ideas not built
-Reading resume points from YouTube, parallel downloads, subtitles, SponsorBlock.
+Reading resume points from YouTube, parallel downloads, subtitles.

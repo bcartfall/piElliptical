@@ -11,9 +11,10 @@ import { createDownloader } from '../src/downloader.js';
 import { createLibrary } from '../src/library.js';
 import { createProgress } from '../src/progress.js';
 import { createApp } from '../src/app.js';
+import { createExtras } from '../src/extras.js';
 
 export function fakeYouTube(ids) {
-  const state = { ids: [...ids], fail: false };
+  const state = { ids: [...ids], fail: false, rating: 'none', sponsorQueries: [] };
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://x');
     let raw = '';
@@ -26,6 +27,23 @@ export function fakeYouTube(ids) {
       id: `item-${id}`,
       snippet: { title: `Video ${id[0]}`, videoOwnerChannelTitle: 'Channel', position, resourceId: { videoId: id }, thumbnails: {} },
     });
+    if (url.pathname.startsWith('/api/skipSegments/')) {
+      state.sponsorQueries.push(url.pathname);
+      const seg = (start, end, category) => ({ segment: [start, end], category, actionType: 'skip' });
+      return reply([{ videoID: 'aaaaaaaaaaa', segments: [seg(20, 30, 'sponsor'), seg(2, 4, 'intro')] }]);
+    }
+    if (url.pathname === '/channels') {
+      return reply({ items: [{ snippet: { thumbnails: { default: { url: 'https://example/icon.jpg' } } } }] });
+    }
+    if (url.pathname === '/videos/getRating') return reply({ items: [{ rating: state.rating }] });
+    if (url.pathname === '/videos/rate') {
+      state.rating = url.searchParams.get('rating');
+      res.writeHead(204).end();
+      return;
+    }
+    if (url.pathname === '/videos' && url.searchParams.get('part').includes('statistics')) {
+      return reply({ items: [{ snippet: { channelId: 'c', channelTitle: 'Channel', description: 'About it' }, statistics: { viewCount: '1234', likeCount: '10' } }] });
+    }
     if (url.pathname === '/token') return reply({ access_token: 't', expires_in: 3600 });
     if (state.fail) return reply({ error: { message: 'boom' } }, 500);
     if (url.pathname === '/videos') {
@@ -76,6 +94,7 @@ cp '${sample}' "$out/video.mp4"
   const config = loadConfig({
     DATA_DIR: path.join(root, 'data'), VIDEOS_DIR: path.join(root, 'videos'), YTDLP_BIN: ytdlp,
     YOUTUBE_API_BASE: base, GOOGLE_OAUTH_BASE: base, PLAYLIST_ID: 'PLtest', AUTH_PASSWORD: password,
+    SPONSORBLOCK_BASE: base,
     ...(webDir && { WEB_DIR: webDir }),
   });
   const db = openDb(config.dataDir);
@@ -87,7 +106,8 @@ cp '${sample}' "$out/video.mp4"
   const clock = { t: 1_000_000 };
   const progress = createProgress({ db, now: () => clock.t, push: async (id, pos) => pushes.push([id, pos]) });
   const updater = { version: async () => 'test', update: async () => ({}) };
-  const app = createApp({ config, db, youtube, library, downloader, progress, updater });
+  const extras = createExtras({ config, db, youtube });
+  const app = createApp({ config, db, youtube, library, downloader, progress, updater, extras });
   const url = await listen(app);
 
   const call = async (method, route, body) => {
@@ -98,7 +118,8 @@ cp '${sample}' "$out/video.mp4"
   };
   const settle = async () => {
     for (let i = 0; i < 400; i++) {
-      if (db.all().every((v) => ['ready', 'error', 'unavailable'].includes(v.status))) return;
+      const list = (await call('GET', '/api/videos')).body.videos;
+      if (list.every((v) => ['ready', 'error', 'unavailable'].includes(v.status) && !v.previewPending)) return;
       await new Promise((r) => setTimeout(r, 25));
     }
     throw new Error('downloads did not finish');
