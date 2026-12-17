@@ -4,7 +4,8 @@ import { openDb } from './db.js';
 import { createYouTube } from './youtube.js';
 import { createDownloader } from './downloader.js';
 import { createLibrary } from './library.js';
-import { createProgress, ytdlpPusher } from './progress.js';
+import { chooseBackend, createProgress, ytdlpPusher } from './progress.js';
+import { createTvAuth } from './tvauth.js';
 import { createUpdater, daily } from './scheduler.js';
 import { createApp } from './app.js';
 import { createExtras } from './extras.js';
@@ -15,11 +16,12 @@ const db = openDb(config.dataDir);
 const youtube = createYouTube(config, db);
 const downloader = createDownloader({ config, db });
 const library = createLibrary({ config, db, youtube, downloader });
-const progress = createProgress({ db, push: ytdlpPusher(config) });
+const tvauth = createTvAuth(config, db);
+const progress = createProgress({ db, push: chooseBackend({ tvauth, cookiePush: ytdlpPusher(config), db }) });
 const updater = createUpdater({ config, db, downloader });
 
 const extras = createExtras({ config, db, youtube });
-const server = createApp({ config, db, youtube, library, downloader, progress, updater, extras });
+const server = createApp({ config, db, youtube, library, downloader, progress, updater, extras, tvauth });
 server.listen(config.port, () => console.log(`piElliptical listening on :${server.address().port}`));
 
 downloader.recover();

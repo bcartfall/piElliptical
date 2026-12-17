@@ -105,21 +105,44 @@ test('sync, download, stream, edit playlist, watch progress', async (t) => {
 
     assert.equal((await s.call('DELETE', `/api/videos/${B}`)).status, 200);
     assert.deepEqual(s.fake.state.ids, [C, A, D]);
-    assert.equal(fs.existsSync(path.join(s.config.videosDir, B)), false);
+    assert.equal(fs.existsSync(path.join(s.config.videosDir, B)), true); // kept for 14 days
+    assert.equal(s.db.get(B).missing_since > 0, true);
+    assert.ok(!(await s.call('GET', '/api/videos')).body.videos.some((v) => v.id === B));
   });
 
-  await t.test('a failed listing never deletes; removal needs two misses', async () => {
+  await t.test('files outlive the playlist entry by 14 days and come back if re-added', async () => {
+    const dir = (id) => path.join(s.config.videosDir, id);
     s.db.raw.exec('UPDATE videos SET added_at = 0');
     s.fake.state.fail = true;
     await assert.rejects(s.library.sync());
-    assert.equal(order().length, 3);
+    assert.equal(order().length, 3); // a failed listing changes nothing
     s.fake.state.fail = false;
+
+    s.fake.state.ids = [C, D]; // A disappears on YouTube
+    await s.library.sync();
+    assert.equal(s.db.get(A).missing_since > 0, true);
+    assert.ok(!order().includes(A));
+    assert.ok(fs.existsSync(dir(A)));
+
+    s.db.update(A, { missing_since: Date.now() - 13 * 86400_000 });
+    await s.library.sync();
+    assert.ok(fs.existsSync(dir(A))); // 13 days: still kept
+
+    s.fake.state.ids = [C, D, A]; // added back on YouTube
+    await s.library.sync();
+    assert.equal(s.db.get(A).missing_since, null);
+    assert.ok(order().includes(A));
+    assert.equal(s.db.get(A).status, 'ready');
+
     s.fake.state.ids = [C, D];
     await s.library.sync();
-    assert.ok(s.db.get(A));
+    s.db.update(A, { missing_since: Date.now() - 15 * 86400_000 });
+    s.db.update(B, { missing_since: Date.now() - 15 * 86400_000 });
     await s.library.sync();
     assert.equal(s.db.get(A), undefined);
-    assert.equal(fs.existsSync(path.join(s.config.videosDir, A)), false);
+    assert.equal(s.db.get(B), undefined);
+    assert.equal(fs.existsSync(dir(A)), false);
+    assert.equal(fs.existsSync(dir(B)), false);
   });
 
   await t.test('progress is saved and pushed on pause, every 5 minutes, and on silence', async () => {
@@ -153,6 +176,48 @@ test('sync, download, stream, edit playlist, watch progress', async (t) => {
     const change = await s.call('PUT', '/api/settings', { playlistId: 'PLother' });
     assert.equal(change.body.code, 'confirm');
   });
+});
+
+test('watch history via a YouTube TV sign-in', async (t) => {
+  const s = await setup([A]);
+  t.after(s.close);
+  await s.library.sync();
+  await s.settle();
+  s.db.setSetting('tvRefreshToken', null);
+  const tv = () => s.fake.state.tv.filter((e) => e[0] !== 'token' || e[1].grant_type === 'refresh_token');
+
+  assert.equal((await s.call('GET', '/api/settings')).body.history.connected, false);
+  const flow = (await s.call('POST', '/api/history/connect', {})).body;
+  assert.equal(flow.userCode, 'ABC-DEF', JSON.stringify(flow));
+  for (let i = 0; i < 40 && !(await s.call('GET', '/api/settings')).body.history.connected; i++) await new Promise((r) => setTimeout(r, 50));
+  assert.equal((await s.call('GET', '/api/settings')).body.history.connected, true);
+  assert.deepEqual(s.fake.state.tv.find((e) => e[0] === 'device')[1].client_id, '123-abc.apps.googleusercontent.com');
+
+  s.fake.state.tv.length = 0;
+  const report = async (position, state) => { await s.call('POST', `/api/videos/${A}/progress`, { position, state }); await s.progress.idle(); };
+  await report(20, 'paused');
+  const sent = s.fake.state.tv.map((e) => e[0]);
+  assert.deepEqual(sent.filter((x) => x !== 'token'), ['player', 'playback', 'watchtime']);
+  const player = s.fake.state.tv.find((e) => e[0] === 'player');
+  assert.equal(player[1].context.client.clientName, 'TVHTML5');
+  assert.equal(player[2], 'Bearer tv-access');
+  const watch = s.fake.state.tv.find((e) => e[0] === 'watchtime');
+  assert.equal(watch[2], 'Bearer tv-access');
+  assert.deepEqual([watch[1].cmt, watch[1].st, watch[1].et, watch[1].ei, watch[1].of], ['20', '0', '20', 'E', 'O']);
+  assert.equal(s.db.get(A).youtube_error, null);
+
+  s.fake.state.tv.length = 0;
+  await report(40, 'paused'); // same record: watch time only, continuing from 20
+  assert.deepEqual(s.fake.state.tv.map((e) => e[0]), ['watchtime']);
+  assert.deepEqual([s.fake.state.tv[0][1].st, s.fake.state.tv[0][1].et], ['20', '40']);
+
+  s.fake.state.tv.length = 0;
+  await report(59, 'stopped'); // within the last 5%: marked fully watched
+  assert.equal(s.fake.state.tv.at(-1)[1].final, '1');
+  assert.equal(s.fake.state.tv.at(-1)[1].et, '60');
+
+  await s.call('POST', '/api/history/disconnect', {});
+  assert.equal((await s.call('GET', '/api/settings')).body.history.connected, false);
 });
 
 test('password and cross-origin protection', async (t) => {

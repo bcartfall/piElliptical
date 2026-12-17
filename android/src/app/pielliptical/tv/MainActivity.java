@@ -45,7 +45,7 @@ public class MainActivity extends Activity {
     private ListView list;
     private TextView status;
     private boolean visible;
-    private String highlight; // video to select once the list is on screen
+    private String highlight; // video to select once the list is on screen; "" means the first
     private boolean chooseStart = true; // only once per launch
     private int generation; // drops replies from before the latest change
 
@@ -174,9 +174,7 @@ public class MainActivity extends Activity {
                 } else {
                     String keep = selectedId();
                     boolean wasEmpty = videos.isEmpty();
-                    if (chooseStart) {
-                        highlight = result.isNull("lastPlayed") ? "" : result.optString("lastPlayed");
-                    }
+                    if (chooseStart) highlight = ""; // select() falls back to the first video
                     videos.clear();
                     JSONArray array = result.optJSONArray("videos");
                     for (int i = 0; array != null && i < array.length(); i++) {

@@ -144,7 +144,7 @@ export function createDownloader({ config, db }) {
 
   function next() {
     return db.raw.prepare(
-      `SELECT * FROM videos WHERE status = 'queued' OR (status = 'error' AND attempts < ? AND retry_at <= ?)
+      `SELECT * FROM videos WHERE missing_since IS NULL AND (status = 'queued' OR (status = 'error' AND attempts < ? AND retry_at <= ?))
        ORDER BY status = 'error', playlist_index LIMIT 1`,
     ).get(MAX_ATTEMPTS, Date.now());
   }

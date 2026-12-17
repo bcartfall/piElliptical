@@ -5,6 +5,8 @@ import { YouTubeError, parseVideoId } from './youtube.js';
 
 const TOMBSTONE_MS = 3 * 60_000; // YouTube listings can lag behind our own edits
 const ADD_GRACE_MS = 3 * 60_000;
+/** How long a video's files are kept after it leaves the playlist, in case it is added back. */
+export const RETENTION_MS = 14 * 24 * 60 * 60_000;
 
 export function createLibrary({ config, db, youtube, downloader }) {
   let chain = Promise.resolve();
@@ -30,6 +32,15 @@ export function createLibrary({ config, db, youtube, downloader }) {
     await fs.rm(path.join(config.videosDir, id), { recursive: true, force: true });
   }
 
+  /** Take a video out of the list but keep its files and progress for RETENTION_MS. */
+  async function hideVideo(id) {
+    await downloader.cancel(id);
+    const row = db.get(id);
+    // A download cut short starts over if the video comes back.
+    const reset = ['ready', 'unavailable'].includes(row.status) ? {} : { status: 'queued', progress: 0, speed: null, eta: null };
+    db.update(id, { ...reset, missing_since: Date.now() });
+  }
+
   async function syncNow() {
     const items = await youtube.listPlaylist(requirePlaylist());
     for (const [id, at] of removed) if (Date.now() - at > TOMBSTONE_MS) removed.delete(id);
@@ -39,23 +50,23 @@ export function createLibrary({ config, db, youtube, downloader }) {
       if (!removed.has(item.videoId) && !byId.has(item.videoId)) byId.set(item.videoId, item);
     }
 
-    const fresh = [...byId.values()].filter((i) => !db.get(i.videoId));
+    const fresh = [...byId.values()].filter((i) => !db.get(i.videoId)); // hidden rows are restored below
     const lengths = fresh.length ? await youtube.durations(fresh.map((i) => i.videoId)) : new Map();
     for (const item of fresh) db.insert({ ...item, duration: lengths.get(item.videoId) ?? 0 });
 
-    for (const row of db.all()) {
+    for (const row of db.every()) {
       const item = byId.get(row.video_id);
       if (item) {
-        const fields = { playlist_index: item.index, missing_count: 0 };
+        const fields = { playlist_index: item.index, missing_since: null };
         if (!item.unavailable) {
           Object.assign(fields, { title: item.title, channel: item.channel, thumbnail_url: item.thumbnail });
           if (row.status === 'unavailable') fields.status = 'queued';
         }
         db.update(row.video_id, fields);
-      } else if (Date.now() - row.added_at > ADD_GRACE_MS || row.missing_count > 0) {
-        // Delete only after two complete listings in a row lack the video.
-        if (row.missing_count >= 1) await deleteVideo(row.video_id);
-        else db.update(row.video_id, { missing_count: 1 });
+      } else if (row.missing_since === null) {
+        if (Date.now() - row.added_at > ADD_GRACE_MS) await hideVideo(row.video_id);
+      } else if (Date.now() - row.missing_since >= RETENTION_MS) {
+        await deleteVideo(row.video_id);
       }
     }
     downloader.kick();
@@ -80,9 +91,15 @@ export function createLibrary({ config, db, youtube, downloader }) {
       const videoId = parseVideoId(input);
       if (!videoId) throw new YouTubeError('That is not a YouTube video URL or ID.', 400);
       const playlist = requirePlaylist();
-      if (db.get(videoId)) throw new YouTubeError('That video is already in the list.', 409);
+      const existing = db.get(videoId);
+      if (existing && existing.missing_since === null) throw new YouTubeError('That video is already in the list.', 409);
       const res = await youtube.add(playlist, videoId);
       removed.delete(videoId);
+      if (existing) { // still within the retention period: files and progress are intact
+        db.update(videoId, { missing_since: null, playlist_index: res.snippet?.position ?? db.all().length });
+        downloader.kick();
+        return db.get(videoId);
+      }
       const s = res.snippet ?? {};
       const lengths = await youtube.durations([videoId]).catch(() => new Map());
       db.insert({
@@ -102,7 +119,7 @@ export function createLibrary({ config, db, youtube, downloader }) {
       const items = await youtube.listPlaylist(requirePlaylist());
       for (const item of items.filter((i) => i.videoId === videoId)) await youtube.remove(item.itemId);
       removed.set(videoId, Date.now());
-      await deleteVideo(videoId);
+      await hideVideo(videoId);
     }),
 
     move: (videoId, toIndex) => locked(async () => {

@@ -9,12 +9,13 @@ import { openDb } from '../src/db.js';
 import { createYouTube } from '../src/youtube.js';
 import { createDownloader } from '../src/downloader.js';
 import { createLibrary } from '../src/library.js';
-import { createProgress } from '../src/progress.js';
+import { chooseBackend, createProgress } from '../src/progress.js';
 import { createApp } from '../src/app.js';
 import { createExtras } from '../src/extras.js';
+import { createTvAuth } from '../src/tvauth.js';
 
 export function fakeYouTube(ids) {
-  const state = { ids: [...ids], fail: false, rating: 'none', sponsorQueries: [] };
+  const state = { ids: [...ids], fail: false, rating: 'none', sponsorQueries: [], tv: [] };
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://x');
     let raw = '';
@@ -43,6 +44,29 @@ export function fakeYouTube(ids) {
     }
     if (url.pathname === '/videos' && url.searchParams.get('part').includes('statistics')) {
       return reply({ items: [{ snippet: { channelId: 'c', channelTitle: 'Channel', description: 'About it' }, statistics: { viewCount: '1234', likeCount: '10' } }] });
+    }
+    // --- YouTube TV: page, script, device sign-in, player, tracking
+    if (url.pathname === '/tv') { res.writeHead(200, { 'content-type': 'text/html' }); return res.end('<script id="base-js" src="/s/base.js"></script>'); }
+    if (url.pathname === '/s/base.js') { res.writeHead(200); return res.end('x={clientId:"123-abc.apps.googleusercontent.com",\nsecret:"SECRET1"};'); }
+    if (url.pathname === '/o/oauth2/device/code') {
+      state.tv.push(['device', JSON.parse(raw)]);
+      return reply({ device_code: 'dc', user_code: 'ABC-DEF', verification_url: 'https://www.youtube.com/activate', expires_in: 600, interval: 0 });
+    }
+    if (url.pathname === '/o/oauth2/token') {
+      const b = JSON.parse(raw);
+      state.tv.push(['token', b]);
+      if (b.grant_type === 'refresh_token') return reply(b.refresh_token === 'tv-refresh' ? { access_token: 'tv-access', expires_in: 3600 } : { error: 'invalid_grant' }, b.refresh_token === 'tv-refresh' ? 200 : 400);
+      return reply({ access_token: 'tv-access', refresh_token: 'tv-refresh', expires_in: 3600 });
+    }
+    if (url.pathname === '/youtubei/v1/player') {
+      state.tv.push(['player', JSON.parse(raw), req.headers.authorization]);
+      const track = (kind) => ({ baseUrl: `${req.headers.origin}/api/stats/${kind}?docid=x&ei=E&vm=V&of=O&len=60` });
+      return reply({ playbackTracking: { videostatsPlaybackUrl: track('playback'), videostatsWatchtimeUrl: track('watchtime') } });
+    }
+    if (url.pathname.startsWith('/api/stats/')) {
+      state.tv.push([url.pathname.split('/').pop(), Object.fromEntries(url.searchParams), req.headers.authorization]);
+      res.writeHead(204).end();
+      return;
     }
     if (url.pathname === '/token') return reply({ access_token: 't', expires_in: 3600 });
     if (state.fail) return reply({ error: { message: 'boom' } }, 500);
@@ -94,7 +118,7 @@ cp '${sample}' "$out/video.mp4"
   const config = loadConfig({
     DATA_DIR: path.join(root, 'data'), VIDEOS_DIR: path.join(root, 'videos'), YTDLP_BIN: ytdlp,
     YOUTUBE_API_BASE: base, GOOGLE_OAUTH_BASE: base, PLAYLIST_ID: 'PLtest', AUTH_PASSWORD: password,
-    SPONSORBLOCK_BASE: base,
+    SPONSORBLOCK_BASE: base, YOUTUBE_BASE: base,
     ...(webDir && { WEB_DIR: webDir }),
   });
   const db = openDb(config.dataDir);
@@ -104,10 +128,14 @@ cp '${sample}' "$out/video.mp4"
   const library = createLibrary({ config, db, youtube, downloader });
   const pushes = [];
   const clock = { t: 1_000_000 };
-  const progress = createProgress({ db, now: () => clock.t, push: async (id, pos) => pushes.push([id, pos]) });
+  const tvauth = createTvAuth(config, db);
+  const progress = createProgress({
+    db, now: () => clock.t,
+    push: chooseBackend({ tvauth, db, cookiePush: async (id, pos) => pushes.push([id, pos]) }),
+  });
   const updater = { version: async () => 'test', update: async () => ({}) };
   const extras = createExtras({ config, db, youtube });
-  const app = createApp({ config, db, youtube, library, downloader, progress, updater, extras });
+  const app = createApp({ config, db, youtube, library, downloader, progress, updater, extras, tvauth });
   const url = await listen(app);
 
   const call = async (method, route, body) => {

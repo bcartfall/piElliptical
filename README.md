@@ -32,18 +32,18 @@ Open `http://<nas-ip>:8080`, go to **Settings**, then:
 
 1. **Connect YouTube** and enter the code at the address shown.
 2. Paste your playlist URL and save.
-3. Upload a `cookies.txt` (next section).
+3. **Connect watch history** and enter the code at the address shown (see below).
 
 Videos appear and start downloading within a minute.
 
-## 3. Cookies
+## 3. Watch history
 
-Needed to send watch progress to YouTube and to download videos that are private.
-Export a Netscape-format `cookies.txt` for youtube.com the way the
-[yt-dlp guide](https://github.com/yt-dlp/yt-dlp/wiki/Extractors#exporting-youtube-cookies)
-describes (private window, sign in, export, close the window), so the browser does not rotate them.
-They stop working from time to time; the web page shows a warning on videos when that happens.
-yt-dlp warns that heavy use of an account can get it restricted.
+Settings, **Connect watch history**, then enter the code at youtube.com/activate. This signs in as a
+YouTube TV device so progress is sent to your account. It does not use cookies, so it
+does not expire after a day. Use the same Google account as step 2.
+
+Cookies are now optional: a `cookies.txt` is only used for private videos, or as a fallback for progress when
+history is not connected. Browser cookies rotate within days, which is why they kept signing out.
 
 ## 4. Android TV
 
@@ -71,12 +71,13 @@ In the web player: click to pause, double-click for fullscreen, arrows seek 5 s,
 
 ## Behaviour worth knowing
 
-- **Removing is destructive.** A video removed from the playlist (here or on YouTube) is deleted
-  from disk. It takes two complete syncs in a row without it, so one odd reply from YouTube
-  does not delete anything. Videos that become private or deleted on YouTube but stay in the
+- **Removed videos are kept for 14 days.** A video that leaves the playlist (removed here or on YouTube)
+  disappears from the list, but its files and watch progress stay. If you add it back within 14 days it
+  returns instantly; after that its files are deleted. Changing playlists works the same way. Videos that become private or deleted on YouTube but stay in the
   playlist are kept.
 - **Watch progress is one-way.** piElliptical sends your position to YouTube; it does not read
-  positions from YouTube. It uses YouTube's unofficial playback tracking, which can change.
+  positions from YouTube. It uses YouTube's unofficial TV playback tracking, which can change.
+  If it stops working, check for a newer version of this project or set `TV_CLIENT_VERSION`.
   YouTube ignores it if watch history is paused.
 - **API quota.** Checking every minute costs about 1,440 of the 10,000 daily units per 50 videos.
   Each add, remove or move costs about 50. For more than about 250 videos, raise `SYNC_INTERVAL_MS`.

@@ -29,7 +29,7 @@ export function publicVideo(row) {
   };
 }
 
-export function createApp({ config, db, youtube, library, downloader, progress, updater, extras }) {
+export function createApp({ config, db, youtube, library, downloader, progress, updater, extras, tvauth }) {
   const background = (p) => p.catch((e) => console.warn(e.message));
   let ytdlpVersion;
 
@@ -41,6 +41,7 @@ export function createApp({ config, db, youtube, library, downloader, progress, 
       playlistId: library.playlistId(),
       youtube: { connected: youtube.connected(), pending: youtube.pendingAuth() },
       cookies: hasCookies(config),
+      history: { connected: tvauth.connected(), pending: tvauth.pending() },
       sponsorCategories: db.getSetting('sponsorCategories', DEFAULT_CATEGORIES),
       allSponsorCategories: CATEGORIES,
       sync: library.state,
@@ -105,7 +106,7 @@ export function createApp({ config, db, youtube, library, downloader, progress, 
         if (id === null) throw Object.assign(new Error('That is not a playlist ID or URL.'), { status: 400 });
         // Switching playlists replaces the library, so make the client say so.
         if (id !== library.playlistId() && db.all().length && !body.confirm) {
-          throw Object.assign(new Error('Changing playlist deletes downloaded videos that are not in the new one.'),
+          throw Object.assign(new Error('Changing playlist removes videos that are not in the new one from the list. Their files are deleted after 14 days.'),
             { status: 409, code: 'confirm' });
         }
         db.setSetting('playlistId', id);
@@ -119,6 +120,8 @@ export function createApp({ config, db, youtube, library, downloader, progress, 
       }
       return settings();
     }],
+    ['POST', /^\/api\/history\/connect$/, () => tvauth.start()],
+    ['POST', /^\/api\/history\/disconnect$/, () => { tvauth.disconnect(); return { ok: true }; }],
     ['POST', /^\/api\/youtube\/connect$/, () => youtube.startAuth()],
     ['POST', /^\/api\/youtube\/disconnect$/, () => { youtube.disconnect(); return { ok: true }; }],
     ['POST', /^\/api\/ytdlp\/update$/, async () => {

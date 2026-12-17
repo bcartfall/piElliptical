@@ -119,10 +119,12 @@ public class SettingsActivity extends Activity {
                 showCategories(s.optJSONArray("allSponsorCategories"), s.optJSONArray("sponsorCategories"));
                 JSONObject youtube = s.optJSONObject("youtube");
                 JSONObject ytdlp = s.optJSONObject("ytdlp");
+                JSONObject history = s.optJSONObject("history");
                 JSONObject sync = s.optJSONObject("sync");
                 String text = "Connected to server.\nYouTube account: "
                         + (youtube != null && youtube.optBoolean("connected") ? "connected" : "not connected (set up in the web page)")
-                        + "\nWatch progress cookies: " + (s.optBoolean("cookies") ? "saved" : "missing (set up in the web page)")
+                        + "\nWatch history sync: " + (history != null && history.optBoolean("connected") ? "connected"
+                        : s.optBoolean("cookies") ? "using cookies (connect watch history in the web page)" : "not connected (set up in the web page)")
                         + "\nyt-dlp: " + (ytdlp == null ? "?" : ytdlp.optString("version"));
                 if (sync != null && !sync.isNull("error")) text += "\nLast sync failed: " + sync.optString("error");
                 info.setText(text);

@@ -1,6 +1,6 @@
 # AGENTS.md: piElliptical
 
-Self-hosted YouTube playlist downloader and player ("SmartTube-like"), for watching while exercising.
+Self-hosted YouTube playlist downloader and player, for watching while exercising.
 
 ## Requirements (from the owner)
 - Node server, native features where possible, SQLite. Dockerised; videos on `/videos`
@@ -15,8 +15,9 @@ Self-hosted YouTube playlist downloader and player ("SmartTube-like"), for watch
 - Both players: YouTube-like controls (no +-10 s buttons), SponsorBlock, like/unlike, quality line
   `1080p/60/AV01.0.09M.08/3M`, channel/views/likes/description, auto-advance when watched,
   full bar on watched thumbnails. Web: double-click fullscreen.
-- TV: ExoPlayer, preview follows the knob, download progress, last played selected at launch
-  (first video if it is gone).
+- TV: ExoPlayer, preview follows the knob, download progress, first video selected at launch
+  (returning from the player highlights the last one played).
+- Removed videos keep files 14 days. Watch progress uses a YouTube TV sign-in, not cookies.
 
 ## Layout
 | Path | Role |
@@ -27,8 +28,9 @@ Self-hosted YouTube playlist downloader and player ("SmartTube-like"), for watch
 | `server/src/youtube.js` | Data API v3, OAuth device flow, ID parsing |
 | `server/src/downloader.js` | yt-dlp queue, media info, and a separate preview worker |
 | `server/src/extras.js` | cached video details, likes, SponsorBlock |
-| `server/src/progress.js` | watch position and when to push it |
-| `server/scripts/push_progress.py` | sends a position to YouTube through yt-dlp internals |
+| `server/src/progress.js` | watch position and when to push it; `chooseBackend` |
+| `server/src/tvauth.js` | YouTube TV device sign-in and progress reporting |
+| `server/scripts/push_progress.py` | cookie fallback: sends a position through yt-dlp internals |
 | `web/src/` | Vue app, hash routing, no store |
 | `android/src/` | Java; Media3 ExoPlayer is the only library |
 | `android/build.gradle`, `Dockerfile` | Gradle build (non-standard source layout, see `sourceSets`) |
@@ -42,8 +44,10 @@ Self-hosted YouTube playlist downloader and player ("SmartTube-like"), for watch
 ## Rules
 - The server has no runtime npm dependencies. Keep it that way unless there is a strong reason.
 - Database changes: append to `MIGRATIONS` in `db.js`; never edit an existing entry.
-- Never delete videos from a partial or failed playlist listing. Keep the two-miss rule,
-  the add grace period and the removal tombstones (YouTube listings lag behind writes).
+- Videos leaving the playlist are hidden (`missing_since`) and their files kept for 14 days
+  (`RETENTION_MS`); re-adding restores them. Never delete from a partial or failed listing; keep the add
+  grace period and removal tombstones (YouTube listings lag behind writes). `db.all()` is visible
+  videos only; use `db.every()` when hidden ones matter.
 - API changes are additive: an installed TV app may be older than the server.
 - Android: targetSdk 30, minSdk 26. Keep the application ID and `debug.keystore`.
   Media3 version, compileSdk, AGP and Gradle move together: check Media3's `gradle/libs.versions.toml`.
@@ -56,7 +60,7 @@ Self-hosted YouTube playlist downloader and player ("SmartTube-like"), for watch
 All JSON. Optional Basic auth (`AUTH_PASSWORD`). Writes must be `application/json`.
 - `GET/POST /api/videos` (`{url}`), `GET/DELETE /api/videos/:id`
 - `POST /api/videos/:id/move {index}`, `/redownload`, `/progress {position, state: playing|paused|stopped|closed}`
-- `POST /api/sync`, `GET/PUT /api/settings {maxQuality, playlistId, confirm}`, `PUT /api/cookies {cookies}`
+- `POST /api/sync`, `GET/PUT /api/settings {maxQuality, playlistId, confirm}`, `PUT /api/cookies {cookies}`, `POST /api/history/connect|disconnect`
 - `POST /api/youtube/connect|disconnect`, `POST /api/ytdlp/update`
 - `GET /api/videos/:id/details`, `POST /api/videos/:id/like {liked}`, `GET /api/videos/:id/segments`
 - `PUT /api/settings {sponsorCategories}`; the video list includes `lastPlayed`
@@ -68,20 +72,24 @@ Clients report `playing` every 10 s. Silence for 45 s counts as closed.
 
 ## Environment
 `PORT DATA_DIR VIDEOS_DIR WEB_DIR AUTH_PASSWORD GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET PLAYLIST_ID
-SYNC_INTERVAL_MS YTDLP_BIN YTDLP_PYTHON FFMPEG_BIN FFPROBE_BIN SKIP_STARTUP_UPDATE`
+SYNC_INTERVAL_MS TV_CLIENT_VERSION TV_SIGNATURE_TIMESTAMP YOUTUBE_BASE YTDLP_BIN YTDLP_PYTHON FFMPEG_BIN FFPROBE_BIN SKIP_STARTUP_UPDATE`
 (`YOUTUBE_API_BASE`, `GOOGLE_OAUTH_BASE`, `SPONSORBLOCK_BASE` are for tests.)
 
 ## Status at 1.1 (December 2026)
 Tested: server tests; web player in headless Chromium against fakes; real yt-dlp options against a
 local file. Android source type-checks against Media3 1.11.1 sources.
-**Not yet tested:** the Gradle/Docker APK build, the server Docker image, the 1.1 app on a TV,
+**Not yet tested:** the TV sign-in and progress calls against real YouTube (tested only against a fake that
+follows the open-source MediaServiceCore client), the Gradle/Docker APK build, the server Docker image, the 1.1 app on a TV,
 real Google, SponsorBlock and yt-dlp traffic. The owner reported 1.0 could not play VP9 4K;
 confirm ExoPlayer fixes it (if not, the TV's decoder is the limit).
 
 ## Likely breakage
 - Downloads fail: yt-dlp is out of date (Settings, Update now), needs fresh cookies, or YouTube changed.
   It needs a JavaScript runtime; we pass `--js-runtimes node`.
-- Progress stops syncing: `push_progress.py` overrides `YoutubeIE._mark_watched`; compare with upstream.
+- Progress stops syncing: `tvauth.js` mirrors the open-source `yuliskov/MediaServiceCore` client (client id and secret
+  read from youtube.com/tv's script, TVHTML5 player call, `videostatsPlaybackUrl`/`videostatsWatchtimeUrl` with a Bearer
+  token). Compare with `yuliskov/MediaServiceCore` (`TrackingService`, `AuthApiHelper`, `ClientData`).
+  Tunables: `TV_CLIENT_VERSION`, `TV_SIGNATURE_TIMESTAMP`. The cookie fallback (`push_progress.py`) overrides `YoutubeIE._mark_watched`.
 
 ## Ideas not built
 Reading resume points from YouTube, parallel downloads, subtitles.

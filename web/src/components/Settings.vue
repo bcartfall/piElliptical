@@ -16,7 +16,7 @@ async function load() {
   settings.value = await api('GET', '/settings');
   if (first) playlist.value = settings.value.playlistId;
   // Keep checking while the user types the code in at Google.
-  if (settings.value.youtube.pending) timer = setTimeout(load, 3000);
+  if (settings.value.youtube.pending || settings.value.history.pending) timer = setTimeout(load, 3000);
 }
 async function run(fn, done = 'Saved.') {
   busy.value = true;
@@ -105,9 +105,26 @@ onUnmounted(() => clearTimeout(timer));
     </section>
 
     <section class="rounded-lg border border-line bg-panel p-4">
-      <h2 class="font-semibold">YouTube cookies</h2>
+      <h2 class="font-semibold">YouTube watch history</h2>
       <p class="mb-3 text-sm text-muted">
-        Needed to send watch progress to your account and to download private videos.
+        Sends your watch progress to YouTube by signing in as a YouTube TV device.
+        It does not use cookies, so it keeps working.
+      </p>
+      <template v-if="settings.history.pending">
+        <p>Open <a class="text-accent underline" :href="settings.history.pending.verificationUrl" target="_blank" rel="noopener">{{ settings.history.pending.verificationUrl }}</a> and enter</p>
+        <p class="my-2 font-mono text-3xl tracking-widest">{{ settings.history.pending.userCode }}</p>
+        <p v-if="settings.history.pending.error" class="text-sm text-red-400">{{ settings.history.pending.error }}</p>
+      </template>
+      <p v-if="settings.history.connected" class="mb-2 text-sm text-accent">Connected</p>
+      <button v-if="settings.history.connected" class="btn" :disabled="busy" @click="run(() => api('POST', '/history/disconnect'), 'Disconnected.')">Disconnect</button>
+      <button v-else class="btn-primary" :disabled="busy" @click="run(() => api('POST', '/history/connect'), 'Enter the code below at Google.')">Connect watch history</button>
+    </section>
+
+    <section class="rounded-lg border border-line bg-panel p-4">
+      <h2 class="font-semibold">YouTube cookies (optional)</h2>
+      <p class="mb-3 text-sm text-muted">
+        For downloading private videos, and as a fallback for watch progress if history above is not connected.
+        Browser cookies expire or rotate within days, so prefer the sign-in above.
         {{ settings.cookies ? 'A cookie file is saved.' : 'No cookie file yet.' }}
         These give full access to the account, so only use this on a network you trust.
       </p>

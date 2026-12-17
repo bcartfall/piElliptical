@@ -10,12 +10,20 @@ export const SILENCE_MS = 45_000; // a playing client reports every 10 s
 export function ytdlpPusher(config) {
   const script = new URL('../scripts/push_progress.py', import.meta.url).pathname;
   return async (videoId, position) => {
-    if (!hasCookies(config)) throw new Error('Upload YouTube cookies in Settings to sync watch progress.');
+    if (!hasCookies(config)) throw new Error('Connect YouTube watch history in Settings to sync watch progress.');
     try {
       await exec(config.python, [script, videoId, String(position), cookiePath(config)], { timeout: 90_000 });
     } catch (e) {
       throw new Error(String(e.stderr || e.message).trim().split('\n').at(-1));
     }
+  };
+}
+
+/** Prefers the TV sign-in; falls back to uploaded cookies if that is not connected. */
+export function chooseBackend({ tvauth, cookiePush, db }) {
+  return async (videoId, position) => {
+    if (tvauth.connected()) return tvauth.push(videoId, position, db.get(videoId)?.duration ?? 0);
+    return cookiePush(videoId, position);
   };
 }
 

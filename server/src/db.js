@@ -37,6 +37,8 @@ const MIGRATIONS = [
    ALTER TABLE videos ADD COLUMN info_at INTEGER;
    ALTER TABLE videos ADD COLUMN segments TEXT;
    ALTER TABLE videos ADD COLUMN segments_at INTEGER;`,
+  // Videos missing from the playlist are hidden, and their files kept, until missing_since is old enough.
+  `ALTER TABLE videos ADD COLUMN missing_since INTEGER;`,
 ];
 
 export function openDb(dataDir) {
@@ -59,7 +61,10 @@ export function openDb(dataDir) {
       db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
         .run(key, JSON.stringify(value));
     },
-    all: () => db.prepare('SELECT * FROM videos ORDER BY playlist_index, added_at').all(),
+    /** Videos in the playlist. */
+    all: () => db.prepare('SELECT * FROM videos WHERE missing_since IS NULL ORDER BY playlist_index, added_at').all(),
+    /** Including those hidden while waiting out the retention period. */
+    every: () => db.prepare('SELECT * FROM videos ORDER BY playlist_index, added_at').all(),
     get: (id) => db.prepare('SELECT * FROM videos WHERE video_id = ?').get(id),
     insert(v) {
       db.prepare(`INSERT OR IGNORE INTO videos (video_id, title, channel, duration, thumbnail_url, playlist_index, status, added_at)
