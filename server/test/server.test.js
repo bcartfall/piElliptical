@@ -151,8 +151,10 @@ test('sync, download, stream, edit playlist, watch progress', async (t) => {
       await s.progress.idle();
     };
     await report(5, 'playing');
-    assert.equal(s.pushes.filter(([id]) => id === C).length, 0);
-    assert.equal(s.db.get(C).position, 5);
+    assert.deepEqual(s.pushes.filter(([id]) => id === C), [[C, 5]]); // a session's first report is sent at once
+    await report(9, 'playing');
+    assert.equal(s.pushes.filter(([id]) => id === C).length, 1); // then only every few minutes
+    assert.equal(s.db.get(C).position, 9);
     s.clock.t += 5 * 60_000;
     await report(20, 'playing');
     assert.deepEqual(s.pushes.at(-1), [C, 20]);

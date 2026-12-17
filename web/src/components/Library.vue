@@ -92,6 +92,7 @@ function status(v) {
           {{ v.channel }}
           <template v-if="v.height"> · {{ v.height }}p · {{ bytes(v.size) }}</template>
           <span v-if="v.watched" class="text-accent"> · Watched</span>
+          <span v-if="v.youtubePosition != null" class="text-xs" title="The last position sent to your YouTube account"> · YouTube: {{ time(v.youtubePosition) }}</span>
         </p>
         <p v-if="status(v)" class="text-sm text-muted">{{ status(v) }}</p>
         <div v-if="v.status === 'downloading' || v.status === 'processing'" class="mt-1 h-1 rounded bg-line" role="progressbar" :aria-valuenow="Math.floor(v.progress * 100)">

@@ -4,7 +4,7 @@ import { openDb } from './db.js';
 import { createYouTube } from './youtube.js';
 import { createDownloader } from './downloader.js';
 import { createLibrary } from './library.js';
-import { chooseBackend, createProgress, ytdlpPusher } from './progress.js';
+import { PUSH_EVERY_MS, TV_PUSH_EVERY_MS, chooseBackend, createProgress, ytdlpPusher } from './progress.js';
 import { createTvAuth } from './tvauth.js';
 import { createUpdater, daily } from './scheduler.js';
 import { createApp } from './app.js';
@@ -17,7 +17,8 @@ const youtube = createYouTube(config, db);
 const downloader = createDownloader({ config, db });
 const library = createLibrary({ config, db, youtube, downloader });
 const tvauth = createTvAuth(config, db);
-const progress = createProgress({ db, push: chooseBackend({ tvauth, cookiePush: ytdlpPusher(config), db }) });
+const progress = createProgress({
+  db, every: () => (tvauth.connected() ? TV_PUSH_EVERY_MS : PUSH_EVERY_MS), push: chooseBackend({ tvauth, cookiePush: ytdlpPusher(config), db }) });
 const updater = createUpdater({ config, db, downloader });
 
 const extras = createExtras({ config, db, youtube });

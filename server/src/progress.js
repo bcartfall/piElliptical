@@ -27,7 +27,10 @@ export function chooseBackend({ tvauth, cookiePush, db }) {
   };
 }
 
-export function createProgress({ db, push, now = Date.now }) {
+export const TV_PUSH_EVERY_MS = 60_000;
+
+/** `every` is a function so the interval can follow which backend is in use. */
+export function createProgress({ db, push, now = Date.now, every = () => PUSH_EVERY_MS }) {
   const sessions = new Map(); // videoId -> { lastSeen, lastPush, playing }
   const queued = new Map(); // videoId -> latest position to push
   let draining = null;
@@ -46,8 +49,10 @@ export function createProgress({ db, push, now = Date.now }) {
         if (!row || (row.youtube_position !== null && Math.abs(row.youtube_position - pos) < 2)) continue;
         try {
           await push(id, Math.floor(pos));
+          console.log(`watch history: ${id} at ${Math.floor(pos)}s sent`);
           db.update(id, { youtube_position: pos, youtube_synced_at: now(), youtube_error: null });
         } catch (e) {
+          console.warn(`watch history: ${id} at ${Math.floor(pos)}s failed: ${e.message}`);
           db.update(id, { youtube_error: e.message.slice(0, 300) });
         }
       }
@@ -67,13 +72,15 @@ export function createProgress({ db, push, now = Date.now }) {
       // Finished videos restart from the beginning here; YouTube is told the real position.
       db.update(videoId, { position: finished ? 0 : pos, watched: finished || row.watched ? 1 : 0, watched_at: now() });
 
-      const session = sessions.get(videoId) ?? { lastPush: now() };
+      const known = sessions.get(videoId);
+      const session = known ?? { lastPush: now() };
       session.lastSeen = now();
       session.position = pos;
       session.playing = state === 'playing';
       sessions.set(videoId, session);
 
-      if (!session.playing || now() - session.lastPush >= PUSH_EVERY_MS) {
+      // The first report of a session goes out at once, so YouTube sees playback begin.
+      if (!known || !session.playing || now() - session.lastPush >= every()) {
         session.lastPush = now();
         enqueue(videoId, pos);
       }

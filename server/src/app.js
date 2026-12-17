@@ -15,7 +15,7 @@ export function publicVideo(row) {
     status: row.status, progress: row.progress, speed: row.speed, eta: row.eta, error: row.error,
     height: row.height, size: row.size,
     position: row.position, watched: Boolean(row.watched),
-    youtubeSyncedAt: row.youtube_synced_at, youtubeError: row.youtube_error,
+    youtubePosition: row.youtube_position, youtubeSyncedAt: row.youtube_synced_at, youtubeError: row.youtube_error,
     thumbnail: row.status === 'ready' ? `${media}/thumb.jpg` : row.thumbnail_url,
     stream: row.status === 'ready' ? `${media}/video.mp4` : null,
     media: row.media ? JSON.parse(row.media) : null,
