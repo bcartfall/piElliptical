@@ -61,11 +61,16 @@ export function createTvAuth(config, db) {
     return access.token;
   }
 
-  async function watchUrls(videoId, token) {
+  /** The nonce goes in this request and on every ping; that is what ties the pings to this playback. */
+  async function watchUrls(videoId, token, nonce) {
     const version = config.tvClientVersion;
     const r = await post(`${base}/youtubei/v1/player?prettyPrint=false`, {
-      context: { client: { clientName: 'TVHTML5', clientVersion: version, hl: 'en', gl: 'US' }, user: { lockedSafetyMode: false } },
+      context: {
+        client: { clientName: 'TVHTML5', clientVersion: version, hl: 'en', gl: 'US', acceptLanguage: 'en', acceptRegion: 'US', utcOffsetMinutes: 0 },
+        user: { enableSafetyMode: false, lockedSafetyMode: false },
+      },
       videoId,
+      cpn: nonce,
       playbackContext: { contentPlaybackContext: { html5Preference: 'HTML5_PREF_WANTS', signatureTimestamp: config.tvSignatureTimestamp } },
       racyCheckOk: true,
       contentCheckOk: true,
@@ -141,7 +146,8 @@ export function createTvAuth(config, db) {
       let rec = records.get(videoId);
       const finished = length > 0 && length - position < length * 0.05;
       if (!rec || Date.now() - rec.at > RENEW_MS) {
-        rec = { cpn: cpn(), urls: await watchUrls(videoId, token), last: null, at: Date.now() };
+        const nonce = cpn();
+        rec = { cpn: nonce, urls: await watchUrls(videoId, token, nonce), last: null, at: Date.now() };
         records.set(videoId, rec);
         // A new record starts where this stretch began (0 unless resuming late).
         const start = finished ? 0 : position < 180 ? 0 : position;

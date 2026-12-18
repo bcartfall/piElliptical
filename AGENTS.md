@@ -89,7 +89,7 @@ confirm ExoPlayer fixes it (if not, the TV's decoder is the limit).
 - Progress stops syncing: `tvauth.js` mirrors the open-source `yuliskov/MediaServiceCore` client (client id and secret
   read from youtube.com/tv's script, TVHTML5 player call, `videostatsPlaybackUrl`/`videostatsWatchtimeUrl` with a Bearer
   token). Compare with `yuliskov/MediaServiceCore` (`TrackingService`, `AuthApiHelper`, `ClientData`).
-  Tunables: `TV_CLIENT_VERSION`, `TV_SIGNATURE_TIMESTAMP`. The cookie fallback (`push_progress.py`) overrides `YoutubeIE._mark_watched`.
+  The `cpn` nonce must be sent in the `player` request AND on every ping (without it YouTube returns 204 but records nothing). Tunables: `TV_CLIENT_VERSION`, `TV_SIGNATURE_TIMESTAMP`. The cookie fallback (`push_progress.py`) overrides `YoutubeIE._mark_watched`.
 
 ## Ideas not built
 Reading resume points from YouTube, parallel downloads, subtitles.
