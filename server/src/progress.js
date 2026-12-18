@@ -27,7 +27,7 @@ export function chooseBackend({ tvauth, cookiePush, db }) {
   };
 }
 
-export const TV_PUSH_EVERY_MS = 60_000;
+export const TV_PUSH_EVERY_MS = 4 * 60_000; // every fourth minute while playing, as the TV app does
 
 /** `every` is a function so the interval can follow which backend is in use. */
 export function createProgress({ db, push, now = Date.now, every = () => PUSH_EVERY_MS }) {
@@ -48,7 +48,7 @@ export function createProgress({ db, push, now = Date.now, every = () => PUSH_EV
         const row = db.get(id);
         if (!row || (row.youtube_position !== null && Math.abs(row.youtube_position - pos) < 2)) continue;
         try {
-          await push(id, Math.floor(pos));
+          await push(id, Math.max(Math.floor(pos), 3)); // never report less than 3 s, as the TV app does
           console.log(`watch history: ${id} at ${Math.floor(pos)}s sent`);
           db.update(id, { youtube_position: pos, youtube_synced_at: now(), youtube_error: null });
         } catch (e) {

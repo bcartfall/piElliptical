@@ -85,20 +85,25 @@ export function createTvAuth(config, db) {
       'x-youtube-client-name': '7', 'x-youtube-client-version': version,
     });
     const t = r.body.playbackTracking;
-    const playback = t?.videostatsPlaybackUrl?.baseUrl;
-    const watchtime = t?.videostatsWatchtimeUrl?.baseUrl;
-    if (!playback || !watchtime) {
+    const watchUrl = t?.videostatsWatchtimeUrl?.baseUrl;
+    if (!watchUrl || !t?.videostatsPlaybackUrl?.baseUrl) {
       const why = r.body.playabilityStatus?.reason ?? r.body.error?.message ?? `status ${r.status}`;
       throw new Error(`YouTube gave no tracking address (${why}).`);
     }
-    return { playback, watchtime };
+    // Only these three values are taken from YouTube's address; the rest of the ping is built by hand.
+    const q = new URL(watchUrl).searchParams;
+    const [ei, vm, of] = [q.get('ei'), q.get('vm'), q.get('of')];
+    if (!ei || !vm || !of) throw new Error('YouTube tracking address is missing ei, vm or of. YouTube may have changed.');
+    const len = Number(r.body.videoDetails?.lengthSeconds) || Number(q.get('len')) || 0;
+    return { ei, vm, of, len };
   }
 
-  async function hit(href, params, token) {
-    const url = new URL(href);
-    for (const [k, v] of Object.entries({ prettyPrint: false, ...params })) url.searchParams.set(k, String(v));
+  async function hit(kind, params, token) {
+    const url = new URL(`${base}/api/stats/${kind}`);
+    for (const [k, v] of Object.entries({ ns: 'yt', ver: 2, prettyPrint: false, ...params })) url.searchParams.set(k, String(v));
     const headers = { authorization: `Bearer ${token}`, 'user-agent': TV_UA, referer: `${base}/tv`, ...(visitor && { 'x-goog-visitor-id': visitor }) };
     const res = await fetch(url, { headers, signal: AbortSignal.timeout(20_000) });
+    console.log(`watch history: ${kind} cmt=${params.cmt ?? '-'} st=${params.st ?? '-'} et=${params.et ?? '-'}${params.final ? ' final' : ''} -> ${res.status}`);
     if (!res.ok) throw new Error(`YouTube rejected the progress update (${res.status}).`);
   }
 
@@ -148,26 +153,34 @@ export function createTvAuth(config, db) {
       db.setSetting('tvVisitorData', null);
     },
 
-    /** Record `position` seconds of `length` as watched on the account. */
+    /**
+     * Record `position` seconds of the video as watched. The sequence, parameters and the 5% "fully
+     * watched" rule follow the open-source MediaServiceCore client (TrackingService).
+     */
     async push(videoId, position, length) {
       const token = await accessToken();
       let rec = records.get(videoId);
-      const finished = length > 0 && length - position < length * 0.05;
       if (!rec || Date.now() - rec.at > RENEW_MS) {
         const nonce = cpn();
-        rec = { cpn: nonce, urls: await watchUrls(videoId, token, nonce), last: null, at: Date.now() };
+        rec = { ...(await watchUrls(videoId, token, nonce)), cpn: nonce, last: null, at: Date.now(), fresh: true };
         records.set(videoId, rec);
-        // A new record starts where this stretch began (0 unless resuming late).
-        const start = finished ? 0 : position < 180 ? 0 : position;
-        rec.last = start;
-        await hit(rec.urls.playback, { ver: 2, cpn: rec.cpn, cmt: start, ...(finished && { final: 1 }) }, token);
       }
-      const from = rec.last ?? 0;
-      const to = finished ? length : position;
-      await hit(rec.urls.watchtime, {
-        ver: 2, cpn: rec.cpn, cmt: to, st: finished ? to : from, et: to, ...(finished && { final: 1 }),
-      }, token);
-      rec.last = to;
+      const len = rec.len || length;
+      const ids = { docid: videoId, cpn: rec.cpn, ei: rec.ei, vm: rec.vm, of: rec.of };
+
+      if (len > 0 && len - position < len * 0.05) { // almost watched: mark as fully watched
+        await hit('playback', { ...ids, final: 1 }, token);
+        await hit('watchtime', { ...ids, final: 1, st: len, et: len }, token);
+        rec.last = len;
+        return;
+      }
+      const start = rec.last ?? (position < 180 ? 0 : position);
+      if (rec.fresh) {
+        await hit('playback', { ...ids, len, cmt: start }, token);
+        rec.fresh = false;
+      }
+      await hit('watchtime', { ...ids, len, st: start, et: position, cmt: position }, token);
+      rec.last = position;
     },
   };
 }

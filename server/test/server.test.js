@@ -208,10 +208,13 @@ test('watch history via a YouTube TV sign-in', async (t) => {
   assert.equal(player[1].context.client.visitorData, 'VISITOR1');
   const watch = s.fake.state.tv.find((e) => e[0] === 'watchtime');
   assert.equal(watch[2], 'Bearer tv-access');
-  assert.equal(watch[1].cpn, player[1].cpn); // the same nonce as the player request
   assert.equal(watch[3], 'VISITOR1');
+  assert.equal(watch[1].cpn, player[1].cpn); // the same nonce as the player request
   assert.equal(s.fake.state.tv.find((e) => e[0] === 'playback')[1].cpn, player[1].cpn);
-  assert.deepEqual([watch[1].cmt, watch[1].st, watch[1].et, watch[1].ei, watch[1].of], ['20', '0', '20', 'E', 'O']);
+  // Built by hand with only the expected parameters; YouTube's own extras (fexp, cl) are not forwarded.
+  assert.deepEqual(Object.keys(watch[1]).sort(), ['cmt', 'cpn', 'docid', 'ei', 'et', 'len', 'ns', 'of', 'prettyPrint', 'st', 'ver', 'vm']);
+  assert.deepEqual([watch[1].cmt, watch[1].st, watch[1].et, watch[1].ei, watch[1].vm, watch[1].of, watch[1].len, watch[1].ns, watch[1].ver],
+    ['20', '0', '20', 'E', 'V', 'O', '60', 'yt', '2']); // len from the player response (60), not YouTube's address (59)
   assert.equal(s.db.get(A).youtube_error, null);
 
   s.fake.state.tv.length = 0;
@@ -220,9 +223,11 @@ test('watch history via a YouTube TV sign-in', async (t) => {
   assert.deepEqual([s.fake.state.tv[0][1].st, s.fake.state.tv[0][1].et], ['20', '40']);
 
   s.fake.state.tv.length = 0;
-  await report(59, 'stopped'); // within the last 5%: marked fully watched
-  assert.equal(s.fake.state.tv.at(-1)[1].final, '1');
-  assert.equal(s.fake.state.tv.at(-1)[1].et, '60');
+  await report(59, 'stopped'); // within the last 5%: the short "fully watched" form
+  assert.deepEqual(s.fake.state.tv.map((e) => e[0]), ['playback', 'watchtime']);
+  const [short, shortTime] = s.fake.state.tv;
+  assert.deepEqual([short[1].final, short[1].cmt, short[1].len], ['1', undefined, undefined]);
+  assert.deepEqual([shortTime[1].final, shortTime[1].st, shortTime[1].et, shortTime[1].cmt], ['1', '60', '60', undefined]);
 
   await s.call('POST', '/api/history/disconnect', {});
   assert.equal((await s.call('GET', '/api/settings')).body.history.connected, false);

@@ -60,8 +60,8 @@ export function fakeYouTube(ids) {
     }
     if (url.pathname === '/youtubei/v1/player') {
       state.tv.push(['player', JSON.parse(raw), req.headers.authorization, req.headers['x-goog-visitor-id']]);
-      const track = (kind) => ({ baseUrl: `${req.headers.origin}/api/stats/${kind}?docid=x&ei=E&vm=V&of=O&len=60` });
-      return reply({ playbackTracking: { videostatsPlaybackUrl: track('playback'), videostatsWatchtimeUrl: track('watchtime') } });
+      const track = (kind) => ({ baseUrl: `https://elsewhere.example/api/stats/${kind}?docid=x&ei=E&vm=V&of=O&len=59&fexp=1&cl=2` });
+      return reply({ videoDetails: { lengthSeconds: '60' }, playbackTracking: { videostatsPlaybackUrl: track('playback'), videostatsWatchtimeUrl: track('watchtime') } });
     }
     if (url.pathname.startsWith('/api/stats/')) {
       state.tv.push([url.pathname.split('/').pop(), Object.fromEntries(url.searchParams), req.headers.authorization, req.headers['x-goog-visitor-id']]);
