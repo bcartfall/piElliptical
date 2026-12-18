@@ -204,9 +204,12 @@ test('watch history via a YouTube TV sign-in', async (t) => {
   assert.equal(player[1].context.client.clientName, 'TVHTML5');
   assert.equal(player[2], 'Bearer tv-access');
   assert.match(player[1].cpn, /^[\w-]{16}$/);
+  assert.equal(player[3], 'VISITOR1'); // visitor id from the TV page, as a header and in the body
+  assert.equal(player[1].context.client.visitorData, 'VISITOR1');
   const watch = s.fake.state.tv.find((e) => e[0] === 'watchtime');
   assert.equal(watch[2], 'Bearer tv-access');
   assert.equal(watch[1].cpn, player[1].cpn); // the same nonce as the player request
+  assert.equal(watch[3], 'VISITOR1');
   assert.equal(s.fake.state.tv.find((e) => e[0] === 'playback')[1].cpn, player[1].cpn);
   assert.deepEqual([watch[1].cmt, watch[1].st, watch[1].et, watch[1].ei, watch[1].of], ['20', '0', '20', 'E', 'O']);
   assert.equal(s.db.get(A).youtube_error, null);

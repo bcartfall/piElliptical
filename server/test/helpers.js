@@ -46,7 +46,7 @@ export function fakeYouTube(ids) {
       return reply({ items: [{ snippet: { channelId: 'c', channelTitle: 'Channel', description: 'About it' }, statistics: { viewCount: '1234', likeCount: '10' } }] });
     }
     // --- YouTube TV: page, script, device sign-in, player, tracking
-    if (url.pathname === '/tv') { res.writeHead(200, { 'content-type': 'text/html' }); return res.end('<script id="base-js" src="/s/base.js"></script>'); }
+    if (url.pathname === '/tv') { res.writeHead(200, { 'content-type': 'text/html' }); return res.end('<script id="base-js" src="/s/base.js"></script>{"visitorData":"VISITOR1"}'); }
     if (url.pathname === '/s/base.js') { res.writeHead(200); return res.end('x={clientId:"123-abc.apps.googleusercontent.com",\nsecret:"SECRET1"};'); }
     if (url.pathname === '/o/oauth2/device/code') {
       state.tv.push(['device', JSON.parse(raw)]);
@@ -59,12 +59,12 @@ export function fakeYouTube(ids) {
       return reply({ access_token: 'tv-access', refresh_token: 'tv-refresh', expires_in: 3600 });
     }
     if (url.pathname === '/youtubei/v1/player') {
-      state.tv.push(['player', JSON.parse(raw), req.headers.authorization]);
+      state.tv.push(['player', JSON.parse(raw), req.headers.authorization, req.headers['x-goog-visitor-id']]);
       const track = (kind) => ({ baseUrl: `${req.headers.origin}/api/stats/${kind}?docid=x&ei=E&vm=V&of=O&len=60` });
       return reply({ playbackTracking: { videostatsPlaybackUrl: track('playback'), videostatsWatchtimeUrl: track('watchtime') } });
     }
     if (url.pathname.startsWith('/api/stats/')) {
-      state.tv.push([url.pathname.split('/').pop(), Object.fromEntries(url.searchParams), req.headers.authorization]);
+      state.tv.push([url.pathname.split('/').pop(), Object.fromEntries(url.searchParams), req.headers.authorization, req.headers['x-goog-visitor-id']]);
       res.writeHead(204).end();
       return;
     }

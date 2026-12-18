@@ -14,6 +14,7 @@ export function createTvAuth(config, db) {
   const base = config.youtubeBase;
   const records = new Map(); // videoId -> { cpn, urls, last, at }
   let client = null; // { id, secret }
+  let visitor = db.getSetting('tvVisitorData'); // identifies this "TV"; sent with every request, as the TV app does
   let access = null;
   let pending = null;
 
@@ -36,6 +37,8 @@ export function createTvAuth(config, db) {
       return res.text();
     };
     const page = await get(`${base}/tv`);
+    const seen = /"visitorData":"(.*?)"/.exec(page)?.[1];
+    if (seen && !visitor) db.setSetting('tvVisitorData', (visitor = seen));
     const src = /id="base-js" src="(.*?)"/.exec(page)?.[1] ?? /\.src = '(.*?m=base)'/.exec(page)?.[1];
     if (!src) throw new Error('Could not find the YouTube TV script. YouTube may have changed.');
     const script = await get(new URL(src, base).href);
@@ -63,10 +66,11 @@ export function createTvAuth(config, db) {
 
   /** The nonce goes in this request and on every ping; that is what ties the pings to this playback. */
   async function watchUrls(videoId, token, nonce) {
+    await tvClient(); // also reads the visitor id
     const version = config.tvClientVersion;
     const r = await post(`${base}/youtubei/v1/player?prettyPrint=false`, {
       context: {
-        client: { clientName: 'TVHTML5', clientVersion: version, hl: 'en', gl: 'US', acceptLanguage: 'en', acceptRegion: 'US', utcOffsetMinutes: 0 },
+        client: { clientName: 'TVHTML5', clientVersion: version, hl: 'en', gl: 'US', acceptLanguage: 'en', acceptRegion: 'US', utcOffsetMinutes: 0, ...(visitor && { visitorData: visitor }) },
         user: { enableSafetyMode: false, lockedSafetyMode: false },
       },
       videoId,
@@ -76,6 +80,7 @@ export function createTvAuth(config, db) {
       contentCheckOk: true,
     }, {
       authorization: `Bearer ${token}`,
+      ...(visitor && { 'x-goog-visitor-id': visitor }),
       origin: base, referer: `${base}/tv`,
       'x-youtube-client-name': '7', 'x-youtube-client-version': version,
     });
@@ -91,8 +96,9 @@ export function createTvAuth(config, db) {
 
   async function hit(href, params, token) {
     const url = new URL(href);
-    for (const [k, v] of Object.entries(params)) url.searchParams.set(k, String(v));
-    const res = await fetch(url, { headers: { authorization: `Bearer ${token}`, 'user-agent': TV_UA }, signal: AbortSignal.timeout(20_000) });
+    for (const [k, v] of Object.entries({ prettyPrint: false, ...params })) url.searchParams.set(k, String(v));
+    const headers = { authorization: `Bearer ${token}`, 'user-agent': TV_UA, referer: `${base}/tv`, ...(visitor && { 'x-goog-visitor-id': visitor }) };
+    const res = await fetch(url, { headers, signal: AbortSignal.timeout(20_000) });
     if (!res.ok) throw new Error(`YouTube rejected the progress update (${res.status}).`);
   }
 
@@ -138,6 +144,8 @@ export function createTvAuth(config, db) {
       access = null;
       pending = null;
       records.clear();
+      visitor = null;
+      db.setSetting('tvVisitorData', null);
     },
 
     /** Record `position` seconds of `length` as watched on the account. */
@@ -157,7 +165,7 @@ export function createTvAuth(config, db) {
       const from = rec.last ?? 0;
       const to = finished ? length : position;
       await hit(rec.urls.watchtime, {
-        ver: 2, cpn: rec.cpn, cmt: to, st: finished ? to : from, et: to, state: 'playing', ...(finished && { final: 1 }),
+        ver: 2, cpn: rec.cpn, cmt: to, st: finished ? to : from, et: to, ...(finished && { final: 1 }),
       }, token);
       rec.last = to;
     },
