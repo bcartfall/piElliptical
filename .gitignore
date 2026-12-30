@@ -11,3 +11,5 @@ __pycache__/
 *.apk
 data/
 pielliptical-prompt.txt
+android/.gradle/
+android/release/output-metadata.json
