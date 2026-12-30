@@ -5,6 +5,7 @@ import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
+import android.media.audiofx.LoudnessEnhancer;
 import android.os.Bundle;
 import android.os.Handler;
 import android.text.TextUtils;
@@ -52,6 +53,9 @@ public class PlayerActivity extends Activity {
     private static final int TICK_MS = 200;
 
     private final Handler handler = new Handler();
+    /** dB the server says this video needs to reach the normal loudness (0 = none). */
+    private double audioGainDb;
+    private LoudnessEnhancer enhancer;
     private Api api;
 
     private SurfaceView surface;
@@ -252,6 +256,7 @@ public class PlayerActivity extends Activity {
         details = null;
         segments = null;
         ignored = null;
+        audioGainDb = 0;
         started = false;
         wantPlaying = true;
         position = 0;
@@ -276,6 +281,7 @@ public class PlayerActivity extends Activity {
                 title.setText(video.optString("title"));
                 channel.setText(video.optString("channel"));
                 quality.setText(Ui.quality(video.optJSONObject("media")));
+                audioGainDb = video.optDouble("audioGain", 0);
                 preview = video.optJSONObject("preview");
                 nextPreviewCheckAt = video.optBoolean("previewPending") ? now() + 10000 : 0;
                 position = (long) (video.optDouble("position", 0) * 1000);
@@ -315,7 +321,13 @@ public class PlayerActivity extends Activity {
                 .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
                 .build(), true);
         player.setVideoSurfaceView(surface);
+        applyAudioGain();
         player.addListener(new Player.Listener() {
+            @Override
+            public void onAudioSessionIdChanged(int audioSessionId) {
+                applyAudioGain();
+            }
+
             @Override
             public void onIsPlayingChanged(boolean isPlaying) {
                 if (!isPlaying) return;
@@ -368,8 +380,37 @@ public class PlayerActivity extends Activity {
         player.prepare();
     }
 
+    /**
+     * Normalises loudness so the headphone volume never needs touching between videos.
+     * Cuts scale the player's own volume; boosts go through the platform's LoudnessEnhancer,
+     * which raises the level without clipping.
+     */
+    private void applyAudioGain() {
+        if (player == null) return;
+        releaseEnhancer();
+        player.setVolume(audioGainDb < 0 ? (float) Math.pow(10, audioGainDb / 20.0) : 1f);
+        if (audioGainDb <= 0) return;
+        try {
+            int session = player.getAudioSessionId();
+            if (session == C.AUDIO_SESSION_ID_UNSET) return;
+            enhancer = new LoudnessEnhancer(session);
+            enhancer.setTargetGain((int) Math.round(audioGainDb * 100)); // millibels
+            enhancer.setEnabled(true);
+        } catch (RuntimeException e) {
+            // Some TVs lack the effect; the video then simply plays unboosted.
+            releaseEnhancer();
+        }
+    }
+
+    private void releaseEnhancer() {
+        if (enhancer == null) return;
+        try { enhancer.release(); } catch (RuntimeException ignored) { /* already gone */ }
+        enhancer = null;
+    }
+
     private void releasePlayer() {
         if (player == null) return;
+        releaseEnhancer();
         player.release();
         player = null;
     }

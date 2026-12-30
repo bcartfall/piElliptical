@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import { cookieArgs } from './cookies.js';
+import { LOUDNESS_VERSION, measureLoudness } from './loudness.js';
 
 export const QUALITIES = { '1080p': 1080, '4k': 2160 };
 const MAX_ATTEMPTS = 5;
@@ -136,6 +137,11 @@ async function probeWithCodec(config, file, dir) {
   return info;
 }
 
+// Videos downloaded before loudness was measured, or measured by an older method.
+function loudnessStale(row) {
+  try { return !row.loudness || JSON.parse(row.loudness).v !== LOUDNESS_VERSION; } catch { return true; }
+}
+
 export function createDownloader({ config, db }) {
   let current = null; // { videoId, child, cancelled, done }
   let previewing = null; // same shape, for the preview worker
@@ -180,8 +186,11 @@ export function createDownloader({ config, db }) {
     await saveThumbnail(config, row.thumbnail_url, file, path.join(dir, 'thumb.jpg'), info.duration)
       .catch((e) => console.warn(`thumbnail failed for ${id}: ${e.message}`));
     if (job.cancelled) return;
+    // Audio only, so quick. Done before "ready" so the first playback is already at the right level.
+    const loudness = await measureLoudness(config, file, { onChild: (child) => { job.child = child; } });
+    if (job.cancelled) return;
     db.update(id, {
-      status: 'ready', progress: 1, attempts: 0, error: null,
+      status: 'ready', loudness: JSON.stringify(loudness), progress: 1, attempts: 0, error: null,
       height: info.height, size: info.size, duration: info.duration || row.duration,
       media: JSON.stringify(info.media), sprite: null, preview_error: null, segments: null,
     });
@@ -191,8 +200,9 @@ export function createDownloader({ config, db }) {
   // Ready videos whose previews are missing or from older settings, in playlist order.
   function nextPreview() {
     return db.all().find((v) => v.status === 'ready'
-      && v.preview_error !== `v${PREVIEW.version}`
-      && (!v.media || !previewIsCurrent(v.sprite && JSON.parse(v.sprite))));
+      && (loudnessStale(v)
+        || (v.preview_error !== `v${PREVIEW.version}`
+          && (!v.media || !previewIsCurrent(v.sprite && JSON.parse(v.sprite))))));
   }
 
   async function preview(row, job) {
@@ -201,6 +211,11 @@ export function createDownloader({ config, db }) {
     const file = path.join(dir, 'video.mp4');
     // Videos downloaded by an older version have no media details yet.
     if (!row.media) db.update(id, { media: JSON.stringify((await probeWithCodec(config, file, dir)).media) });
+    if (loudnessStale(row)) {
+      const loudness = await measureLoudness(config, file, { onChild: (child) => { job.child = child; } });
+      if (job.cancelled) return;
+      db.update(id, { loudness: JSON.stringify(loudness) });
+    }
     if (previewIsCurrent(row.sprite && JSON.parse(row.sprite))) return;
     const sprite = await makePreviews(config, file, dir, row.duration, (child) => {
       job.child = child;

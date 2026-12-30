@@ -159,5 +159,5 @@ cp '${sample}' "$out/video.mp4"
     db.close();
     fs.rmSync(root, { recursive: true, force: true });
   };
-  return { config, db, library, progress, pushes, clock, fake, url, call, settle, close, root };
+  return { config, db, library, downloader, progress, pushes, clock, fake, url, call, settle, close, root };
 }

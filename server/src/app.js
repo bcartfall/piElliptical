@@ -6,8 +6,10 @@ import { PREVIEW, QUALITIES, previewIsCurrent } from './downloader.js';
 import { CATEGORIES, DEFAULT_CATEGORIES } from './extras.js';
 import { parsePlaylistId } from './youtube.js';
 import { hasCookies, saveCookies } from './cookies.js';
+import { audioGain } from './loudness.js';
 
-export function publicVideo(row) {
+// `audio`: { enabled, target } - the volume normalisation setting.
+export function publicVideo(row, audio = { enabled: false }) {
   const media = `/media/${row.video_id}`;
   const sprite = row.sprite ? JSON.parse(row.sprite) : null;
   return {
@@ -19,6 +21,8 @@ export function publicVideo(row) {
     thumbnail: row.status === 'ready' ? `${media}/thumb.jpg` : row.thumbnail_url,
     stream: row.status === 'ready' ? `${media}/video.mp4` : null,
     media: row.media ? JSON.parse(row.media) : null,
+    // dB for the player to apply so this video plays at the target loudness (0 = leave alone).
+    audioGain: audio.enabled ? audioGain(row.loudness, audio.target) : 0,
     previewPending: row.status === 'ready' && !previewIsCurrent(sprite) && row.preview_error !== `v${PREVIEW.version}`,
     // The layout travels with the sheets, so clients work with sets made under older settings.
     preview: sprite && {
@@ -32,11 +36,14 @@ export function publicVideo(row) {
 export function createApp({ config, db, youtube, library, downloader, progress, updater, extras, tvauth }) {
   const background = (p) => p.catch((e) => console.warn(e.message));
   let ytdlpVersion;
+  const normalizeAudio = () => db.getSetting('normalizeAudio', true) !== false;
+  const pub = (row) => publicVideo(row, { enabled: normalizeAudio(), target: config.loudnessTarget });
 
   async function settings() {
     ytdlpVersion ??= await updater.version();
     return {
       maxQuality: db.getSetting('maxQuality', '1080p'),
+      normalizeAudio: normalizeAudio(),
       qualities: Object.keys(QUALITIES),
       playlistId: library.playlistId(),
       youtube: { connected: youtube.connected(), pending: youtube.pendingAuth() },
@@ -51,13 +58,13 @@ export function createApp({ config, db, youtube, library, downloader, progress, 
 
   const routes = [
     ['GET', /^\/api\/videos$/, () => ({
-      videos: db.all().map(publicVideo), sync: library.state, lastPlayed: db.getSetting('lastPlayed'),
+      videos: db.all().map(pub), sync: library.state, lastPlayed: db.getSetting('lastPlayed'),
     })],
-    ['POST', /^\/api\/videos$/, async ({ body }) => publicVideo(await library.add(body.url))],
+    ['POST', /^\/api\/videos$/, async ({ body }) => pub(await library.add(body.url))],
     ['GET', /^\/api\/videos\/([\w-]{11})$/, ({ id }) => {
       const row = db.get(id);
       if (!row) throw Object.assign(new Error('No such video.'), { status: 404 });
-      return publicVideo(row);
+      return pub(row);
     }],
     ['DELETE', /^\/api\/videos\/([\w-]{11})$/, async ({ id }) => { await library.remove(id); return { ok: true }; }],
     ['POST', /^\/api\/videos\/([\w-]{11})\/move$/, async ({ id, body }) => {
@@ -93,6 +100,10 @@ export function createApp({ config, db, youtube, library, downloader, progress, 
       if (body.maxQuality !== undefined) {
         if (!Object.hasOwn(QUALITIES, body.maxQuality)) throw Object.assign(new Error('Unknown quality'), { status: 400 });
         db.setSetting('maxQuality', body.maxQuality);
+      }
+      if (body.normalizeAudio !== undefined) {
+        if (typeof body.normalizeAudio !== 'boolean') throw Object.assign(new Error('normalizeAudio must be true or false'), { status: 400 });
+        db.setSetting('normalizeAudio', body.normalizeAudio);
       }
       if (body.sponsorCategories !== undefined) {
         const list = body.sponsorCategories;

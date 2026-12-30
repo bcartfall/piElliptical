@@ -39,6 +39,8 @@ const MIGRATIONS = [
    ALTER TABLE videos ADD COLUMN segments_at INTEGER;`,
   // Videos missing from the playlist are hidden, and their files kept, until missing_since is old enough.
   `ALTER TABLE videos ADD COLUMN missing_since INTEGER;`,
+  // Measured loudness (JSON, see loudness.js), used to normalise playback volume.
+  `ALTER TABLE videos ADD COLUMN loudness TEXT;`,
 ];
 
 export function openDb(dataDir) {

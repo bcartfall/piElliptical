@@ -28,6 +28,7 @@ public class SettingsActivity extends Activity {
     private Button hd;
     private Button uhd;
     private LinearLayout categories;
+    private CheckBox normalize;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -61,6 +62,21 @@ public class SettingsActivity extends Activity {
         row.addView(hd);
         row.addView(uhd);
         root.addView(row);
+
+        normalize = new CheckBox(this);
+        normalize.setText("Normalize volume (same loudness for every video)");
+        normalize.setTextColor(Color.WHITE);
+        normalize.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                try {
+                    api.send("PUT", "/api/settings", new JSONObject().put("normalizeAudio", normalize.isChecked()), show());
+                } catch (JSONException ignored) {
+                    // putting a boolean cannot fail
+                }
+            }
+        });
+        root.addView(normalize);
 
         root.addView(Ui.text(this, "SponsorBlock: skip these parts (data from sponsor.ajay.app)", 16, Color.WHITE));
         categories = Ui.column(this);
@@ -116,6 +132,7 @@ public class SettingsActivity extends Activity {
                 String max = s.optString("maxQuality");
                 hd.setText(max.equals("1080p") ? "✓ 1080p" : "1080p");
                 uhd.setText(max.equals("4k") ? "✓ 4K" : "4K");
+                normalize.setChecked(s.optBoolean("normalizeAudio", true));
                 showCategories(s.optJSONArray("allSponsorCategories"), s.optJSONArray("sponsorCategories"));
                 JSONObject youtube = s.optJSONObject("youtube");
                 JSONObject ytdlp = s.optJSONObject("ytdlp");

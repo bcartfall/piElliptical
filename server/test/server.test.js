@@ -244,3 +244,74 @@ test('password and cross-origin protection', async (t) => {
   });
   assert.equal(res.status, 403);
 });
+
+test('volume normalisation: measured loudness becomes a gain towards one fixed target', async (t) => {
+  const { execFileSync } = await import('node:child_process');
+  const os = await import('node:os');
+  const { measureLoudness, audioGain, parseEbur128 } = await import('../src/loudness.js');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pie-loud-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const make = (name, volume) => {
+    const file = path.join(dir, name);
+    execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=8',
+      '-af', `volume=${volume}dB`, '-c:a', 'aac', '-b:a', '256k', file]);
+    return file;
+  };
+  const config = { ffmpeg: 'ffmpeg' };
+
+  // Two files exactly 6 dB apart measure 6 LU apart.
+  const quiet = await measureLoudness(config, make('quiet.m4a', 0));
+  const loud = await measureLoudness(config, make('loud.m4a', 6));
+  assert.ok(Number.isFinite(quiet.integrated) && Number.isFinite(loud.integrated));
+  assert.ok(Math.abs(loud.integrated - quiet.integrated - 6) < 0.2, `${quiet.integrated} -> ${loud.integrated}`);
+
+  // Gain is against the absolute target, so both files end up at the same level.
+  const target = -14;
+  const gq = audioGain(JSON.stringify(quiet), target);
+  const gl = audioGain(JSON.stringify(loud), target);
+  assert.ok(Math.abs(quiet.integrated + gq - target) < 0.15, `quiet ${quiet.integrated} + ${gq}`);
+  assert.ok(Math.abs(loud.integrated + gl - target) < 0.15, `loud ${loud.integrated} + ${gl}`);
+
+  // A file that is already at the target is left alone, and no audio means no gain.
+  assert.equal(audioGain(JSON.stringify({ v: 1, integrated: -14.1, peak: -3 }), target), 0);
+  assert.equal(audioGain(JSON.stringify({ v: 1, integrated: null }), target), 0);
+  assert.equal(audioGain(null, target), 0);
+  // Boosts keep the true peak under -1 dBTP; cuts are not limited that way.
+  assert.equal(audioGain(JSON.stringify({ v: 1, integrated: -24, peak: -4 }), target), 3);
+  assert.equal(audioGain(JSON.stringify({ v: 1, integrated: -8, peak: -0.5 }), target), -6);
+  // Absurd values are clamped.
+  assert.equal(audioGain(JSON.stringify({ v: 1, integrated: -60, peak: -60 }), target), 12);
+  // A missing audio stream, or a file ffmpeg cannot read, is "no loudness", not an error.
+  const silent = path.join(dir, 'video-only.mp4');
+  execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=64x64:duration=1', '-c:v', 'libx264', silent]);
+  assert.equal((await measureLoudness(config, silent)).integrated, null);
+  assert.equal((await measureLoudness(config, path.join(dir, 'missing.mp4'))).integrated, null);
+  assert.deepEqual(parseEbur128('nothing useful'), { integrated: null, range: null, peak: null });
+});
+
+test('downloads are measured, the API carries the gain, and the setting turns it off', async (t) => {
+  const s = await setup([A]);
+  t.after(s.close);
+  await s.library.sync();
+  await s.settle();
+
+  const stored = JSON.parse(s.db.get(A).loudness);
+  assert.ok(Number.isFinite(stored.integrated), 'loudness measured during the download');
+  const gain = (await s.call('GET', `/api/videos/${A}`)).body.audioGain;
+  // The sample is a quiet sine (about -21 LUFS), so it is brought up to the -14 LUFS target.
+  assert.ok(gain > 5 && gain < 9, `gain ${gain}`);
+  assert.ok(Math.abs(stored.integrated + gain + 14) < 0.2);
+  assert.equal((await s.call('GET', '/api/videos')).body.videos[0].audioGain, gain);
+
+  assert.equal((await s.call('GET', '/api/settings')).body.normalizeAudio, true);
+  assert.equal((await s.call('PUT', '/api/settings', { normalizeAudio: 'yes' })).status, 400);
+  assert.equal((await s.call('PUT', '/api/settings', { normalizeAudio: false })).body.normalizeAudio, false);
+  assert.equal((await s.call('GET', `/api/videos/${A}`)).body.audioGain, 0);
+  await s.call('PUT', '/api/settings', { normalizeAudio: true });
+
+  // A video downloaded before this feature is measured by the background worker.
+  s.db.update(A, { loudness: null });
+  s.downloader.kick();
+  for (let i = 0; i < 200 && !s.db.get(A).loudness; i++) await new Promise((r) => setTimeout(r, 25));
+  assert.ok(Number.isFinite(JSON.parse(s.db.get(A).loudness).integrated), 'backfilled');
+});
