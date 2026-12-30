@@ -55,7 +55,7 @@ Self-hosted YouTube playlist downloader and player, for watching while exercisin
   Media3 version, compileSdk, AGP and Gradle move together: check Media3's `gradle/libs.versions.toml`.
 - Preview layout lives in `PREVIEW` (`downloader.js`). Bump `version` when changing how sheets are made.
   Clients must read size, grid, interval and count from each video's `preview`, never assume them.
-- Loudness is stored per video as JSON in `videos.loudness` (`v`, `integrated`, `peak`, `range`). Measured in `download()` before
+- Loudness is stored per video as JSON in `videos.loudness` (`v`, `integrated`, `peak`, `range`, and `error` when ffmpeg failed; the server log also says why). `integrated: null` with no `error` means silence. Measured in `download()` before
   `ready`; older or unmeasured rows are filled in by the preview worker. Bump `LOUDNESS_VERSION` to re-measure everything.
   The gain is computed at request time (`publicVideo`), so changing `LOUDNESS_TARGET` or the `normalizeAudio` setting needs no re-measure.
   Android applies cuts with `player.setVolume` and boosts with `LoudnessEnhancer`. The web client does not use `audioGain` yet.

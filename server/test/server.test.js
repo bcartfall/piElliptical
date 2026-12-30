@@ -273,20 +273,25 @@ test('volume normalisation: measured loudness becomes a gain towards one fixed t
   assert.ok(Math.abs(loud.integrated + gl - target) < 0.15, `loud ${loud.integrated} + ${gl}`);
 
   // A file that is already at the target is left alone, and no audio means no gain.
-  assert.equal(audioGain(JSON.stringify({ v: 1, integrated: -14.1, peak: -3 }), target), 0);
-  assert.equal(audioGain(JSON.stringify({ v: 1, integrated: null }), target), 0);
+  assert.equal(audioGain(JSON.stringify({ v: 2, integrated: -14.1, peak: -3 }), target), 0);
+  assert.equal(audioGain(JSON.stringify({ v: 2, integrated: null }), target), 0);
   assert.equal(audioGain(null, target), 0);
   // Boosts keep the true peak under -1 dBTP; cuts are not limited that way.
-  assert.equal(audioGain(JSON.stringify({ v: 1, integrated: -24, peak: -4 }), target), 3);
-  assert.equal(audioGain(JSON.stringify({ v: 1, integrated: -8, peak: -0.5 }), target), -6);
+  assert.equal(audioGain(JSON.stringify({ v: 2, integrated: -24, peak: -4 }), target), 3);
+  assert.equal(audioGain(JSON.stringify({ v: 2, integrated: -8, peak: -0.5 }), target), -6);
   // Absurd values are clamped.
-  assert.equal(audioGain(JSON.stringify({ v: 1, integrated: -60, peak: -60 }), target), 12);
+  assert.equal(audioGain(JSON.stringify({ v: 2, integrated: -60, peak: -60 }), target), 12);
   // A missing audio stream, or a file ffmpeg cannot read, is "no loudness", not an error.
   const silent = path.join(dir, 'video-only.mp4');
   execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=64x64:duration=1', '-c:v', 'libx264', silent]);
   assert.equal((await measureLoudness(config, silent)).integrated, null);
   assert.equal((await measureLoudness(config, path.join(dir, 'missing.mp4'))).integrated, null);
-  assert.deepEqual(parseEbur128('nothing useful'), { integrated: null, range: null, peak: null });
+  assert.equal(parseEbur128('nothing useful'), null);
+  assert.deepEqual(parseEbur128('[Parsed_ebur128_0 @ 0x1] Summary:\n\n  Integrated loudness:\n    I:         -23.4 LUFS\n    Threshold: -33.4 LUFS\n\n  Loudness range:\n    LRA:         7.0 LU\n\n  True peak:\n    Peak:       -2.5 dBFS\n'),
+    { integrated: -23.4, range: 7, peak: -2.5 });
+  // Failures say why.
+  assert.match((await measureLoudness(config, path.join(dir, 'missing.mp4'))).error, /ffmpeg exited/);
+  assert.equal((await measureLoudness(config, make('ok.m4a', 0))).error, undefined);
 });
 
 test('downloads are measured, the API carries the gain, and the setting turns it off', async (t) => {
