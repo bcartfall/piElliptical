@@ -307,11 +307,16 @@ test('downloads are measured, the API carries the gain, and the setting turns it
   assert.ok(gain > 5 && gain < 9, `gain ${gain}`);
   assert.ok(Math.abs(stored.integrated + gain + 14) < 0.2);
   assert.equal((await s.call('GET', '/api/videos')).body.videos[0].audioGain, gain);
+  const audio = (await s.call('GET', `/api/videos/${A}`)).body.audio;
+  assert.equal(audio.enabled, true);
+  assert.equal(audio.target, -14);
+  assert.equal(audio.loudness, stored.integrated);
 
   assert.equal((await s.call('GET', '/api/settings')).body.normalizeAudio, true);
   assert.equal((await s.call('PUT', '/api/settings', { normalizeAudio: 'yes' })).status, 400);
   assert.equal((await s.call('PUT', '/api/settings', { normalizeAudio: false })).body.normalizeAudio, false);
   assert.equal((await s.call('GET', `/api/videos/${A}`)).body.audioGain, 0);
+  assert.equal((await s.call('GET', `/api/videos/${A}`)).body.audio.enabled, false);
   await s.call('PUT', '/api/settings', { normalizeAudio: true });
 
   // A video downloaded before this feature is measured by the background worker.

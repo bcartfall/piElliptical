@@ -6,7 +6,7 @@ import { PREVIEW, QUALITIES, previewIsCurrent } from './downloader.js';
 import { CATEGORIES, DEFAULT_CATEGORIES } from './extras.js';
 import { parsePlaylistId } from './youtube.js';
 import { hasCookies, saveCookies } from './cookies.js';
-import { audioGain } from './loudness.js';
+import { audioGain, measuredLoudness } from './loudness.js';
 
 // `audio`: { enabled, target } - the volume normalisation setting.
 export function publicVideo(row, audio = { enabled: false }) {
@@ -23,6 +23,8 @@ export function publicVideo(row, audio = { enabled: false }) {
     media: row.media ? JSON.parse(row.media) : null,
     // dB for the player to apply so this video plays at the target loudness (0 = leave alone).
     audioGain: audio.enabled ? audioGain(row.loudness, audio.target) : 0,
+    // What the gain is based on, so players can say why they do (or do not) adjust the volume.
+    audio: { enabled: Boolean(audio.enabled), loudness: measuredLoudness(row.loudness), target: audio.target ?? null },
     previewPending: row.status === 'ready' && !previewIsCurrent(sprite) && row.preview_error !== `v${PREVIEW.version}`,
     // The layout travels with the sheets, so clients work with sets made under older settings.
     preview: sprite && {

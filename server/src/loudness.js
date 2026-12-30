@@ -61,6 +61,14 @@ export function measureLoudness(config, file, { onChild } = {}) {
   });
 }
 
+/** Integrated loudness in LUFS from the stored JSON, or null when not measured. */
+export function measuredLoudness(loudness) {
+  try {
+    const l = loudness && JSON.parse(loudness);
+    return l && Number.isFinite(l.integrated) ? l.integrated : null;
+  } catch { return null; }
+}
+
 /** Gain in dB to apply at playback, or 0. `loudness` is the stored JSON text (or null). */
 export function audioGain(loudness, target = DEFAULT_TARGET) {
   let l;

@@ -92,6 +92,18 @@ public class SettingsActivity extends Activity {
         if (!api.server().isEmpty()) load();
     }
 
+    /** Whether the TV lists the LoudnessEnhancer effect (the player's info panel shows whether it actually worked). */
+    private static boolean boostListed() {
+        try {
+            java.util.UUID wanted = java.util.UUID.fromString("fe3199be-aed0-413f-87bb-11260eb63cf1");
+            android.media.audiofx.AudioEffect.Descriptor[] all = android.media.audiofx.AudioEffect.queryEffects();
+            if (all != null) for (android.media.audiofx.AudioEffect.Descriptor d : all) if (wanted.equals(d.type)) return true;
+        } catch (RuntimeException e) {
+            // treated as not listed
+        }
+        return false;
+    }
+
     private EditText field(String hint, String value, int variation) {
         EditText e = new EditText(this);
         e.setSingleLine();
@@ -142,6 +154,7 @@ public class SettingsActivity extends Activity {
                         + (youtube != null && youtube.optBoolean("connected") ? "connected" : "not connected (set up in the web page)")
                         + "\nWatch history sync: " + (history != null && history.optBoolean("connected") ? "connected"
                         : s.optBoolean("cookies") ? "using cookies (connect watch history in the web page)" : "not connected (set up in the web page)")
+                        + "\nVolume boost: " + (boostListed() ? "this TV supports it" : "this TV does not list the audio effect, so quiet videos will not be boosted (louder ones are still lowered)")
                         + "\nyt-dlp: " + (ytdlp == null ? "?" : ytdlp.optString("version"));
                 if (sync != null && !sync.isNull("error")) text += "\nLast sync failed: " + sync.optString("error");
                 info.setText(text);

@@ -58,6 +58,7 @@ Self-hosted YouTube playlist downloader and player, for watching while exercisin
 - Loudness is stored per video as JSON in `videos.loudness` (`v`, `integrated`, `peak`, `range`, and `error` when ffmpeg failed; the server log also says why). `integrated: null` with no `error` means silence. Measured in `download()` before
   `ready`; older or unmeasured rows are filled in by the preview worker. Bump `LOUDNESS_VERSION` to re-measure everything.
   The gain is computed at request time (`publicVideo`), so changing `LOUDNESS_TARGET` or the `normalizeAudio` setting needs no re-measure.
+  The API also returns `audio {enabled, loudness, target}`; the TV player's info panel (Info button) shows what normalisation did and whether the boost actually took effect, and Settings shows whether the TV lists the effect.
   Android applies cuts with `player.setVolume` and boosts with `LoudnessEnhancer`. The web client does not use `audioGain` yet.
 - Secrets (refresh token in the DB, `cookies.txt`) are never returned by the API or logged.
 - Bump `versionCode` in `android/build.gradle` for each released APK.

@@ -93,7 +93,7 @@ In the web player: click to pause, double-click for fullscreen, arrows seek 5 s,
   (quieter videos are boosted, louder ones cut) so everything plays at one fixed level, -14 LUFS (YouTube's own),
   not merely matched to the rest of your library. Set your headphones once. Change the level with `LOUDNESS_TARGET`
   (e.g. `-16` for quieter), or turn it off with the Settings checkbox. Videos already downloaded are measured in
-  the background. Boosts never push the loudest peak past -1 dBTP. The web player does not apply it yet.
+  the background. Boosts never push the loudest peak past -1 dBTP. The web player does not apply it yet. To check it on your TV, open a video's Info panel: it says whether the volume was lowered, boosted (working) or NOT boosted because the TV lacks the audio effect. The Settings screen also says whether the TV lists the effect.
 - **Watched** means within the last 5% (or 15 seconds). The player then moves to the next video down the list.
 - **Security.** There is no HTTPS. Keep it on your home network or behind a VPN or HTTPS proxy,
   and set `AUTH_PASSWORD` if others share the network (any username works).

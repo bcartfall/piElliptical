@@ -56,6 +56,7 @@ public class PlayerActivity extends Activity {
     /** dB the server says this video needs to reach the normal loudness (0 = none). */
     private double audioGainDb;
     private LoudnessEnhancer enhancer;
+    private JSONObject audioInfo; // the server's `audio` object: enabled, loudness, target
     private Api api;
 
     private SurfaceView surface;
@@ -77,6 +78,7 @@ public class PlayerActivity extends Activity {
     private ImageView channelIcon;
     private TextView infoChannel;
     private TextView infoStats;
+    private TextView infoAudio;
     private TextView infoText;
 
     // The current video
@@ -217,6 +219,9 @@ public class PlayerActivity extends Activity {
         infoStats = Ui.text(this, "", 15, Color.WHITE);
         infoStats.setPadding(0, Ui.dp(this, 12), 0, Ui.dp(this, 12));
         info.addView(infoStats);
+        infoAudio = Ui.text(this, "", 15, Ui.MUTED);
+        infoAudio.setPadding(0, 0, 0, Ui.dp(this, 12));
+        info.addView(infoAudio);
         infoText = Ui.text(this, "", 15, Color.LTGRAY);
         info.addView(infoText);
         infoPanel = new ScrollView(this);
@@ -257,6 +262,7 @@ public class PlayerActivity extends Activity {
         segments = null;
         ignored = null;
         audioGainDb = 0;
+        audioInfo = null;
         started = false;
         wantPlaying = true;
         position = 0;
@@ -282,6 +288,7 @@ public class PlayerActivity extends Activity {
                 channel.setText(video.optString("channel"));
                 quality.setText(Ui.quality(video.optJSONObject("media")));
                 audioGainDb = video.optDouble("audioGain", 0);
+                audioInfo = video.optJSONObject("audio");
                 preview = video.optJSONObject("preview");
                 nextPreviewCheckAt = video.optBoolean("previewPending") ? now() + 10000 : 0;
                 position = (long) (video.optDouble("position", 0) * 1000);
@@ -389,17 +396,56 @@ public class PlayerActivity extends Activity {
         if (player == null) return;
         releaseEnhancer();
         player.setVolume(audioGainDb < 0 ? (float) Math.pow(10, audioGainDb / 20.0) : 1f);
-        if (audioGainDb <= 0) return;
+        if (audioGainDb <= 0) {
+            showAudioStatus(audioGainDb < 0 ? "lowered by " + db(-audioGainDb) : null);
+            return;
+        }
+        String problem = null;
         try {
             int session = player.getAudioSessionId();
-            if (session == C.AUDIO_SESSION_ID_UNSET) return;
-            enhancer = new LoudnessEnhancer(session);
-            enhancer.setTargetGain((int) Math.round(audioGainDb * 100)); // millibels
-            enhancer.setEnabled(true);
+            if (session == C.AUDIO_SESSION_ID_UNSET) {
+                problem = "waiting for the audio output";
+            } else {
+                int millibels = (int) Math.round(audioGainDb * 100);
+                enhancer = new LoudnessEnhancer(session);
+                enhancer.setTargetGain(millibels);
+                enhancer.setEnabled(true);
+                if (!enhancer.getEnabled() || Math.abs(enhancer.getTargetGain() - millibels) > 1) {
+                    problem = "the TV did not accept the boost";
+                }
+            }
         } catch (RuntimeException e) {
-            // Some TVs lack the effect; the video then simply plays unboosted.
-            releaseEnhancer();
+            problem = "this TV has no usable LoudnessEnhancer effect";
         }
+        if (problem == null) {
+            showAudioStatus("boosted by " + db(audioGainDb) + " (working)");
+        } else {
+            releaseEnhancer(); // the video then plays unboosted
+            showAudioStatus("NOT boosted, " + problem + ". Wanted +" + db(audioGainDb));
+        }
+    }
+
+    private static String db(double value) {
+        return String.format(java.util.Locale.US, "%.1f dB", value);
+    }
+
+    /** One line in the info panel saying what normalisation is doing to this video. */
+    private void showAudioStatus(String action) {
+        String text;
+        if (audioInfo == null) {
+            text = "";
+        } else if (!audioInfo.optBoolean("enabled")) {
+            text = "Volume normalization: off (Settings)";
+        } else if (audioInfo.isNull("loudness")) {
+            text = "Volume normalization: no loudness measured for this video, played as is";
+        } else {
+            String level = String.format(java.util.Locale.US, "%.1f LUFS", audioInfo.optDouble("loudness"));
+            text = action == null
+                    ? "Volume normalization: already at the target level (" + level + ")"
+                    : "Volume normalization: " + action + " (video is " + level
+                            + ", target " + String.format(java.util.Locale.US, "%.0f", audioInfo.optDouble("target")) + ")";
+        }
+        infoAudio.setText(text);
     }
 
     private void releaseEnhancer() {
