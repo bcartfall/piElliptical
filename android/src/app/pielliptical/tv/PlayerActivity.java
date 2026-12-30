@@ -70,6 +70,15 @@ public class PlayerActivity extends Activity {
     private ImageButton playButton;
     private ImageButton nextButton;
     private ImageButton likeButton;
+    private VolumeSlider volume;
+    private String volumeChannel = ""; // channel the slider's level belongs to
+    private boolean volumeDirty;
+    private final Runnable saveVolume = new Runnable() {
+        @Override
+        public void run() {
+            flushVolume();
+        }
+    };
     private TextView likes;
     private TextView times;
     private TextView quality;
@@ -183,6 +192,7 @@ public class PlayerActivity extends Activity {
                 showInfo(true);
             }
         });
+        volume = new VolumeSlider(this);
         times = Ui.text(this, "", 15, Color.WHITE);
         times.setPadding(Ui.dp(this, 16), 0, 0, 0);
         row.addView(playButton);
@@ -190,6 +200,7 @@ public class PlayerActivity extends Activity {
         row.addView(likeButton);
         row.addView(likes);
         row.addView(infoButton);
+        row.addView(volume, Ui.params(Ui.dp(this, 150), Ui.dp(this, 40)));
         row.addView(times);
         row.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
         quality = Ui.text(this, "", 13, Color.LTGRAY);
@@ -252,6 +263,7 @@ public class PlayerActivity extends Activity {
     // ---- Loading ----
 
     private void load(String videoId) {
+        flushVolume();
         if (started) report("stopped"); // the video we are leaving
         releasePlayer();
         id = videoId;
@@ -263,6 +275,7 @@ public class PlayerActivity extends Activity {
         ignored = null;
         audioGainDb = 0;
         audioInfo = null;
+        infoAudio.setText("");
         started = false;
         wantPlaying = true;
         position = 0;
@@ -289,6 +302,10 @@ public class PlayerActivity extends Activity {
                 quality.setText(Ui.quality(video.optJSONObject("media")));
                 audioGainDb = video.optDouble("audioGain", 0);
                 audioInfo = video.optJSONObject("audio");
+                // The level is remembered per channel: the first video of a channel after a different one picks it up.
+                volumeChannel = video.optString("channel");
+                volume.setLevel(video.isNull("volume") ? 1f : (float) video.optDouble("volume", 1));
+                applyPlayerVolume();
                 preview = video.optJSONObject("preview");
                 nextPreviewCheckAt = video.optBoolean("previewPending") ? now() + 10000 : 0;
                 position = (long) (video.optDouble("position", 0) * 1000);
@@ -395,7 +412,7 @@ public class PlayerActivity extends Activity {
     private void applyAudioGain() {
         if (player == null) return;
         releaseEnhancer();
-        player.setVolume(audioGainDb < 0 ? (float) Math.pow(10, audioGainDb / 20.0) : 1f);
+        applyPlayerVolume();
         if (audioGainDb <= 0) {
             showAudioStatus(audioGainDb < 0 ? "lowered by " + db(-audioGainDb) : null);
             return;
@@ -425,6 +442,33 @@ public class PlayerActivity extends Activity {
         }
     }
 
+    /** Player volume = the viewer's level x the normalisation cut (boosts are applied by the enhancer). */
+    private void applyPlayerVolume() {
+        if (player == null) return;
+        double cut = audioGainDb < 0 ? Math.pow(10, audioGainDb / 20.0) : 1;
+        player.setVolume((float) (volume.level() * cut));
+    }
+
+    /** Called when the slider moves: apply now, save shortly after the last change. */
+    private void volumeChanged() {
+        applyPlayerVolume();
+        volumeDirty = true;
+        handler.removeCallbacks(saveVolume);
+        handler.postDelayed(saveVolume, 800);
+    }
+
+    private void flushVolume() {
+        handler.removeCallbacks(saveVolume);
+        if (!volumeDirty || volumeChannel.isEmpty()) return;
+        volumeDirty = false;
+        try {
+            api.send("PUT", "/api/channel-volume",
+                    new JSONObject().put("channel", volumeChannel).put("volume", volume.level()), null);
+        } catch (JSONException ignored) {
+            // putting a string and a number cannot fail
+        }
+    }
+
     private static String db(double value) {
         return String.format(java.util.Locale.US, "%.1f dB", value);
     }
@@ -433,7 +477,8 @@ public class PlayerActivity extends Activity {
     private void showAudioStatus(String action) {
         String text;
         if (audioInfo == null) {
-            text = "";
+            // Not an error to hide: an older server does not send the audio details.
+            text = "Volume normalization: the server did not report it (update the server to 1.3.2 or later)";
         } else if (!audioInfo.optBoolean("enabled")) {
             text = "Volume normalization: off (Settings)";
         } else if (audioInfo.isNull("loudness")) {
@@ -524,6 +569,7 @@ public class PlayerActivity extends Activity {
         foreground = false;
         handler.removeCallbacks(tick);
         cancelScrub();
+        flushVolume();
         if (player != null && started) {
             if (player.getPlaybackState() == Player.STATE_READY) position = player.getCurrentPosition();
             report("stopped");
@@ -811,6 +857,10 @@ public class PlayerActivity extends Activity {
             return dpad || super.dispatchKeyEvent(event);
         }
 
+        if (code == KeyEvent.KEYCODE_BACK && volume.adjusting()) {
+            if (!down) volume.setAdjusting(false); // Back first ends adjusting
+            return true;
+        }
         if (code == KeyEvent.KEYCODE_BACK) {
             // Act on release, so the same press cannot both close the controls and leave.
             if (scrubTarget >= 0) {
@@ -840,6 +890,20 @@ public class PlayerActivity extends Activity {
                 showControls();
             }
             return true;
+        }
+        if (volume.isFocused()) {
+            if (volume.adjusting()) {
+                if (code == KeyEvent.KEYCODE_DPAD_LEFT || code == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                    if (down && volume.nudge(code == KeyEvent.KEYCODE_DPAD_LEFT ? -1 : 1)) volumeChanged();
+                } else if (first) {
+                    volume.setAdjusting(false); // OK, Up or Down finish adjusting
+                }
+                return true;
+            }
+            if (code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER) {
+                if (first) volume.setAdjusting(true);
+                return true;
+            }
         }
         if (code == KeyEvent.KEYCODE_DPAD_UP) {
             if (first) timeline.requestFocus();

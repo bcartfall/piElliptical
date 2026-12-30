@@ -1,4 +1,5 @@
 import http from 'node:http';
+import { readFileSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { authorised, readJson, sameOrigin, sendFile, sendJson } from './http.js';
@@ -7,6 +8,10 @@ import { CATEGORIES, DEFAULT_CATEGORIES } from './extras.js';
 import { parsePlaylistId } from './youtube.js';
 import { hasCookies, saveCookies } from './cookies.js';
 import { audioGain, measuredLoudness } from './loudness.js';
+
+const VERSION = (() => {
+  try { return JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version; } catch { return null; }
+})();
 
 // `audio`: { enabled, target } - the volume normalisation setting.
 export function publicVideo(row, audio = { enabled: false }) {
@@ -39,11 +44,17 @@ export function createApp({ config, db, youtube, library, downloader, progress, 
   const background = (p) => p.catch((e) => console.warn(e.message));
   let ytdlpVersion;
   const normalizeAudio = () => db.getSetting('normalizeAudio', true) !== false;
-  const pub = (row) => publicVideo(row, { enabled: normalizeAudio(), target: config.loudnessTarget });
+  // Volume (0..1) the viewer last chose, remembered per channel name.
+  const channelVolumes = () => db.getSetting('channelVolumes', {});
+  const pub = (row, volumes = channelVolumes()) => ({
+    ...publicVideo(row, { enabled: normalizeAudio(), target: config.loudnessTarget }),
+    volume: volumes[row.channel] ?? null,
+  });
 
   async function settings() {
     ytdlpVersion ??= await updater.version();
     return {
+      version: VERSION,
       maxQuality: db.getSetting('maxQuality', '1080p'),
       normalizeAudio: normalizeAudio(),
       qualities: Object.keys(QUALITIES),
@@ -60,7 +71,7 @@ export function createApp({ config, db, youtube, library, downloader, progress, 
 
   const routes = [
     ['GET', /^\/api\/videos$/, () => ({
-      videos: db.all().map(pub), sync: library.state, lastPlayed: db.getSetting('lastPlayed'),
+      videos: (() => { const v = channelVolumes(); return db.all().map((row) => pub(row, v)); })(), sync: library.state, lastPlayed: db.getSetting('lastPlayed'),
     })],
     ['POST', /^\/api\/videos$/, async ({ body }) => pub(await library.add(body.url))],
     ['GET', /^\/api\/videos\/([\w-]{11})$/, ({ id }) => {
@@ -95,6 +106,20 @@ export function createApp({ config, db, youtube, library, downloader, progress, 
       db.update(id, { status: 'queued', attempts: 0, progress: 0, error: null });
       downloader.kick();
       return { ok: true };
+    }],
+    ['PUT', /^\/api\/channel-volume$/, ({ body }) => {
+      const { channel, volume } = body;
+      if (typeof channel !== 'string' || !channel.trim() || channel.length > 200) {
+        throw Object.assign(new Error('Expected a channel name.'), { status: 400 });
+      }
+      if (typeof volume !== 'number' || !(volume >= 0 && volume <= 1)) {
+        throw Object.assign(new Error('Volume must be between 0 and 1.'), { status: 400 });
+      }
+      const all = channelVolumes();
+      const value = Math.round(volume * 100) / 100;
+      if (value === 1) delete all[channel]; else all[channel] = value;
+      db.setSetting('channelVolumes', all);
+      return { channel, volume: value };
     }],
     ['POST', /^\/api\/sync$/, async () => { await library.sync(); return { ok: true }; }],
     ['GET', /^\/api\/settings$/, settings],

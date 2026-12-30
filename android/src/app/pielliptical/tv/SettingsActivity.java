@@ -37,6 +37,8 @@ public class SettingsActivity extends Activity {
         LinearLayout root = Ui.column(this);
         root.setPadding(Ui.dp(this, 48), Ui.dp(this, 27), Ui.dp(this, 48), Ui.dp(this, 27));
         root.addView(Ui.text(this, "Settings", 26, Ui.ACCENT));
+        root.addView(Ui.text(this, "piElliptical v" + version(), 14, Ui.MUTED));
+        root.addView(Ui.text(this, "piElliptical " + appVersion(), 15, Ui.MUTED));
 
         root.addView(Ui.text(this, "Server address", 16, Color.WHITE));
         url = field("192.168.1.10:8080", api.server(), InputType.TYPE_TEXT_VARIATION_URI);
@@ -90,6 +92,22 @@ public class SettingsActivity extends Activity {
         scroll.addView(root);
         setContentView(scroll);
         if (!api.server().isEmpty()) load();
+    }
+
+    private String appVersion() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private String version() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (android.content.pm.PackageManager.NameNotFoundException e) {
+            return "?";
+        }
     }
 
     /** Whether the TV lists the LoudnessEnhancer effect (the player's info panel shows whether it actually worked). */
@@ -150,7 +168,8 @@ public class SettingsActivity extends Activity {
                 JSONObject ytdlp = s.optJSONObject("ytdlp");
                 JSONObject history = s.optJSONObject("history");
                 JSONObject sync = s.optJSONObject("sync");
-                String text = "Connected to server.\nYouTube account: "
+                String text = "Connected to server" + (s.isNull("version") || !s.has("version") ? " (version unknown, older than 1.3.2)" : " " + s.optString("version"))
+                        + ".\nYouTube account: "
                         + (youtube != null && youtube.optBoolean("connected") ? "connected" : "not connected (set up in the web page)")
                         + "\nWatch history sync: " + (history != null && history.optBoolean("connected") ? "connected"
                         : s.optBoolean("cookies") ? "using cookies (connect watch history in the web page)" : "not connected (set up in the web page)")

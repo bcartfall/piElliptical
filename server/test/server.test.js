@@ -313,6 +313,7 @@ test('downloads are measured, the API carries the gain, and the setting turns it
   assert.equal(audio.loudness, stored.integrated);
 
   assert.equal((await s.call('GET', '/api/settings')).body.normalizeAudio, true);
+  assert.match((await s.call('GET', '/api/settings')).body.version, /^\d+\.\d+\.\d+$/);
   assert.equal((await s.call('PUT', '/api/settings', { normalizeAudio: 'yes' })).status, 400);
   assert.equal((await s.call('PUT', '/api/settings', { normalizeAudio: false })).body.normalizeAudio, false);
   assert.equal((await s.call('GET', `/api/videos/${A}`)).body.audioGain, 0);
@@ -324,4 +325,29 @@ test('downloads are measured, the API carries the gain, and the setting turns it
   s.downloader.kick();
   for (let i = 0; i < 200 && !s.db.get(A).loudness; i++) await new Promise((r) => setTimeout(r, 25));
   assert.ok(Number.isFinite(JSON.parse(s.db.get(A).loudness).integrated), 'backfilled');
+});
+
+test('volume is remembered per channel name', async (t) => {
+  const s = await setup([A, B]);
+  t.after(s.close);
+  await s.library.sync();
+  await s.settle();
+  const channel = s.db.get(A).channel;
+  const volumeOf = async (id) => (await s.call('GET', `/api/videos/${id}`)).body.volume;
+  assert.equal(await volumeOf(A), null);
+
+  assert.equal((await s.call('PUT', '/api/channel-volume', { channel, volume: 0.6 })).body.volume, 0.6);
+  // Every video of that channel, including ones added later, gets it.
+  assert.equal(await volumeOf(A), 0.6);
+  assert.equal(await volumeOf(B), s.db.get(B).channel === channel ? 0.6 : null);
+  assert.deepEqual((await s.call('GET', '/api/videos')).body.videos.filter((v) => v.channel === channel).map((v) => v.volume),
+    s.db.all().filter((v) => v.channel === channel).map(() => 0.6));
+
+  assert.equal((await s.call('PUT', '/api/channel-volume', { channel, volume: 1.5 })).status, 400);
+  assert.equal((await s.call('PUT', '/api/channel-volume', { channel: '', volume: 0.5 })).status, 400);
+  assert.equal((await s.call('PUT', '/api/channel-volume', { channel, volume: '0.5' })).status, 400);
+  assert.equal(await volumeOf(A), 0.6);
+  // Back to full volume forgets the entry.
+  await s.call('PUT', '/api/channel-volume', { channel, volume: 1 });
+  assert.equal(await volumeOf(A), null);
 });

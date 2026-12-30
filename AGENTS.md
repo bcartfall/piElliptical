@@ -60,6 +60,7 @@ Self-hosted YouTube playlist downloader and player, for watching while exercisin
   The gain is computed at request time (`publicVideo`), so changing `LOUDNESS_TARGET` or the `normalizeAudio` setting needs no re-measure.
   The API also returns `audio {enabled, loudness, target}`; the TV player's info panel (Info button) shows what normalisation did and whether the boost actually took effect, and Settings shows whether the TV lists the effect.
   Android applies cuts with `player.setVolume` and boosts with `LoudnessEnhancer`. The web client does not use `audioGain` yet.
+- Android player volume slider (`VolumeSlider`): focus it, OK starts adjusting, Left/Right change by 5%, OK/Back/Up/Down finish. Player volume = slider x normalisation cut; saved 0.8 s after the last change and when leaving the video.
 - Secrets (refresh token in the DB, `cookies.txt`) are never returned by the API or logged.
 - Bump `versionCode` in `android/build.gradle` for each released APK.
 
@@ -70,6 +71,7 @@ All JSON. Optional Basic auth (`AUTH_PASSWORD`). Writes must be `application/jso
 - `POST /api/sync`, `GET/PUT /api/settings {maxQuality, playlistId, confirm}`, `PUT /api/cookies {cookies}`, `POST /api/history/connect|disconnect`
 - `POST /api/youtube/connect|disconnect`, `POST /api/ytdlp/update`
 - `GET /api/videos/:id/details`, `POST /api/videos/:id/like {liked}`, `GET /api/videos/:id/segments`
+- `PUT /api/channel-volume {channel, volume 0..1}`: viewer volume remembered per channel name (setting `channelVolumes`); videos carry `volume` (null = 100%)
 - `PUT /api/settings {sponsorCategories, normalizeAudio}`; the video list includes `lastPlayed`
 - Videos carry `audioGain` (dB, 0 = none), `media {height,fps,codec,bitrate}`, `preview`, `previewPending`
 - `GET /media/:id/p<version>_<stamp>_NNN.jpg` preview sheets (`sheet_NNN.jpg` for 1.0 files)
